@@ -16,11 +16,18 @@ Copy-Item "$Build/Sprixion.exe" $stage
 if ($LASTEXITCODE) { throw 'Qt deployment failed' }
 # Make the smoke test independent of a display and the local Qt SDK.
 Copy-Item "$qtBin/../plugins/platforms/qoffscreen.dll" "$stage/platforms/"
-# vcpkg libarchive[core] depends on zlib only. Its DLL name varies by version.
-Get-ChildItem "$deps/bin" -File | Where-Object Name -Match '^(lib)?(archive|zlib)[^/]*\.dll$' |
-    Copy-Item -Destination $stage
+# Use vcpkg's package manifests so changes to DLL names are picked up.
 New-Item -ItemType Directory "$stage/licenses" | Out-Null
+Copy-Item LICENSE "$stage/licenses/Sprixion.txt"
 foreach ($pkg in 'libarchive','zlib') {
+    $manifest = @(Get-ChildItem "$VcpkgRoot/installed/vcpkg/info/${pkg}_*_x64-windows.list")
+    if ($manifest.Count -ne 1) { throw "Expected one vcpkg manifest for $pkg" }
+    $dlls = @(Get-Content $manifest[0].FullName | Where-Object { $_ -match '^x64-windows/bin/[^/]+\.dll$' })
+    if (!$dlls.Count) { throw "Missing runtime DLLs for $pkg" }
+    foreach ($dll in $dlls) {
+        Write-Host "Bundling $dll"
+        Copy-Item "$VcpkgRoot/installed/$dll" $stage
+    }
     Copy-Item "$deps/share/$pkg/copyright" "$stage/licenses/$pkg.txt"
 }
 $qtLicenses = "$qtBin/../LICENSES"

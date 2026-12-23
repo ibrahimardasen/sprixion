@@ -15,6 +15,7 @@ trap 'rm -rf -- "$work"' EXIT
 app="$work/AppDir"
 mkdir -p "$app"/usr/{bin,lib,plugins,share/licenses}
 cp "$exe" "$app/usr/bin/Sprixion"
+cp LICENSE "$app/usr/share/licenses/Sprixion.txt"
 cp packaging/sprixion.{desktop,svg} "$app/"
 rsvg-convert -w 256 -h 256 -o "$app/sprixion.png" packaging/sprixion.svg
 cat > "$app/AppRun" <<'RUN'
