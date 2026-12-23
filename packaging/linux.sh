@@ -40,6 +40,7 @@ ldd "$exe" "$app"/usr/plugins/*/*.so > "$work/ldd"
 if grep '=> not found' "$work/ldd"; then exit 1; fi
 while read -r soname source; do
     case "$soname" in
+        libfontconfig.so.*) continue ;; # Match the host's font configuration syntax.
         /*|libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libresolv.so.*|libutil.so.*|libGL*|libOpenGL*|libEGL*|libdrm*|libgbm*|libvulkan*) continue ;;
     esac
     cp -L "$source" "$app/usr/lib/$soname"
