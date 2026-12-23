@@ -125,8 +125,9 @@ void save(const Document &d, const QString &path) {
               z, &out, nullptr,
               [](archive *, void *ctx, const void *data,
                  size_t size) -> la_ssize_t {
-                return static_cast<QSaveFile *>(ctx)->write(
+                const auto written = static_cast<QSaveFile *>(ctx)->write(
                     static_cast<const char *>(data), size);
+                return written == static_cast<qint64>(size) ? written : -1;
               },
               nullptr) == ARCHIVE_OK);
   auto put = [&](QString name, QByteArray bytes) {
@@ -167,7 +168,8 @@ void save(const Document &d, const QString &path) {
           img.setPixel(x, y, f.cells[l].get(x, y));
       put(key(f.id, d.layers[l].id), png(img));
     }
-  require(archive_write_close(z) == ARCHIVE_OK && out.commit(),
+  // Check deferred write errors before replacing the original project.
+  require(archive_write_close(z) == ARCHIVE_OK && out.flush() && out.commit(),
           tr2("Could not save project", "Proje kaydedilemedi"));
 }
 Document load(const QString &path) {
