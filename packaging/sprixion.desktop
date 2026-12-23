@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sprixion
+Comment=Create pixel art and animate sprites
+Comment[tr]=Piksel çizimleri ve sprite animasyonları oluşturun
+Exec=Sprixion %f
+Icon=sprixion
+Categories=Graphics;2DGraphics;RasterGraphics;
+Terminal=false

@@ -1,0 +1,38 @@
+# Local builds and distribution packages
+/build*/
+/cmake-build-*/
+/dist/
+/AppDir/
+/out/
+
+# CMake and Ninja in-source builds
+/CMakeFiles/
+/CMakeCache.txt
+/CMakeUserPresets.json
+/cmake_install.cmake
+/CTestTestfile.cmake
+/Testing/
+/build.ninja
+/.ninja_*
+/compile_commands.json
+
+# Editor and operating system files
+*.user
+*.user.*
+/.idea/
+/.vs/
+/.vscode/
+/.cache/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Local credentials and agent state
+/.aws/
+/.codex/
+/.agents/
+/AGENTS.md
+.env
+.env.*
+!.env.example

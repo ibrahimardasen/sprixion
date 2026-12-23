@@ -1,0 +1,399 @@
+#include "editor.h"
+#include "language.h"
+#include <QTest>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+
+namespace {
+using namespace spr;
+
+// Keep assertions active in Release builds, including the packaging jobs.
+#define CHECK(expr)                                                            \
+  do {                                                                         \
+    if (!(expr))                                                               \
+      throw std::runtime_error("checks.cpp:" + std::to_string(__LINE__) +      \
+                               ": " #expr);                                    \
+  } while (false)
+
+void rejects(auto operation) {
+  try {
+    operation();
+  } catch (const std::runtime_error &) {
+    return;
+  }
+  throw std::runtime_error("Invalid input accepted");
+}
+
+constexpr Pixel red = 0xffff0000, blue = 0xff0000ff;
+
+void drawing() {
+  Cel c(65, 34);
+  auto empty = c.bytes();
+  c.set(64, 33, 0);
+  CHECK(c.bytes() == empty);
+  for (int y = 0; y < 34; ++y)
+    c.set(32, y, red);
+  auto original = c;
+  fill(c, 65, 34, {64, 33}, blue);
+  fill(c, 65, 34, {33, 0}, blue);
+  for (int y = 0; y < 34; ++y)
+    for (int x = 0; x < 65; ++x) {
+      CHECK(c.get(x, y) == (x < 32 ? 0 : x == 32 ? red : blue));
+      CHECK(original.get(x, y) == (x == 32 ? red : 0));
+    }
+
+  for (bool perfect : {false, true}) {
+    std::vector<Point> path;
+    for (Point p : std::array<Point, 4>{{{4, 5}, {3, 5}, {3, 4}, {3, 4}}})
+      stroke(path, p, perfect);
+    CHECK(path.size() == (perfect ? 2 : 3));
+    CHECK(path.front() == (Point{4, 5}) && path.back() == (Point{3, 4}));
+    stroke(path, {3, 0}, perfect);
+    for (int y = 0; y < 5; y++)
+      CHECK(path[path.size() - 1 - y] == (Point{3, y}));
+  }
+}
+
+void layersAndFrames() {
+  Document d(35, 33);
+  d.frames[0].cells[0].set(32, 1, red);
+  d.addFrame(0, true);
+  d.addFrame(1, false);
+  d.addLayer();
+  CHECK(d.frames[0].id != d.frames[1].id);
+  d.frames[1].cells[0].set(32, 1, blue);
+  CHECK(d.composite(0, 32, 1) == red && d.composite(1, 32, 1) == blue &&
+        !d.composite(2, 32, 1));
+  d.frames[0].cells[1].set(32, 1, blue);
+  d.layers[1].opacity = 128;
+  CHECK(d.composite(0, 32, 1) == 0xff7f0080);
+  d.layers[1].visible = false;
+  CHECK(d.composite(0, 32, 1) == red);
+  d.layers[1].visible = true;
+  d.moveLayer(0, 1);
+  CHECK(d.composite(0, 32, 1) == red && d.composite(1, 32, 1) == blue);
+  d.removeLayer(1);
+  CHECK(d.composite(0, 32, 1) == 0x800000ff && !d.composite(1, 32, 1));
+  d.resize(33, 2);
+  CHECK(d.composite(0, 32, 1) == 0x800000ff);
+  d.resize(32, 2);
+  d.resize(70, 42);
+  CHECK(!d.composite(0, 32, 1) && !d.composite(2, 69, 41));
+}
+
+void history() {
+  History h;
+  CHECK(!h.go(false) && !h.go(true));
+  h.checkpoint();
+  h.current.cel().set(0, 0, red);
+  auto first = h.current.revision;
+  h.checkpoint();
+  h.current.doc.addFrame(0, true);
+  h.current.frame = 1;
+  h.current.cel().set(0, 0, blue);
+  auto second = h.current.revision;
+  CHECK(h.go(false) && h.current.revision == first && h.current.frame == 0 &&
+        h.current.cel().get(0, 0) == red);
+  CHECK(h.go(true) && h.current.frame == 1 &&
+        h.current.cel().get(0, 0) == blue);
+  CHECK(h.go(false));
+  h.checkpoint();
+  CHECK(h.current.revision > second && !h.can(true));
+}
+
+QByteArray read(const QString &path) {
+  QFile f(path);
+  CHECK(f.open(QIODevice::ReadOnly));
+  return f.readAll();
+}
+
+void compare(const Document &d, const Document &copy) {
+  CHECK(copy.w == d.w && copy.h == d.h &&
+        copy.frames.size() == d.frames.size() &&
+        copy.layers.size() == d.layers.size());
+  std::set<int> ids;
+  for (size_t i = 0; i < d.layers.size(); ++i) {
+    auto &a = d.layers[i], &b = copy.layers[i];
+    CHECK(a.id == b.id && a.name == b.name && a.visible == b.visible &&
+          a.opacity == b.opacity && a.locked == b.locked);
+    CHECK(ids.insert(b.id).second);
+  }
+  for (size_t f = 0; f < d.frames.size(); ++f) {
+    auto &a = d.frames[f], &b = copy.frames[f];
+    CHECK(a.id == b.id && a.ms == b.ms && a.tag == b.tag &&
+          b.cells.size() == copy.layers.size());
+    CHECK(ids.insert(b.id).second);
+    for (size_t l = 0; l < d.layers.size(); ++l)
+      for (int y = 0; y < d.h; y++)
+        for (int x = 0; x < d.w; x++)
+          CHECK(a.cells[l].get(x, y) == b.cells[l].get(x, y));
+  }
+  CHECK(copy.next > *ids.rbegin());
+}
+
+void sheet(const Document &d, const QString &path, int cols) {
+  exportSheet(d, path);
+  auto info = QFileInfo(path);
+  auto meta = QJsonDocument::fromJson(
+                  read(info.dir().filePath(info.completeBaseName() + ".json")))
+                  .object();
+  CHECK(meta["version"].toInt() == 1 &&
+        meta["image"].toString() == info.fileName());
+  auto frames = meta["frames"].toArray();
+  CHECK(frames.size() == int(d.frames.size()));
+  QImage image(path);
+  CHECK(image.size() ==
+        QSize(cols * d.w, (frames.size() + cols - 1) / cols * d.h));
+  for (int i = 0; i < frames.size(); i++) {
+    auto frame = frames[i].toObject();
+    int x = i % cols * d.w, y = i / cols * d.h;
+    CHECK(frame["id"].toInt() == d.frames[i].id &&
+          frame["index"].toInt(-1) == i);
+    CHECK(frame["durationMs"].toInt() == d.frames[i].ms);
+    CHECK(frame["tag"].toString().toStdString() == d.frames[i].tag);
+    CHECK(frame["x"].toInt(-1) == x && frame["y"].toInt(-1) == y);
+    CHECK(frame["w"].toInt() == d.w && frame["h"].toInt() == d.h);
+    CHECK(image.copy(x, y, d.w, d.h).convertToFormat(QImage::Format_ARGB32) ==
+          render(d, i));
+  }
+}
+
+void files() {
+  QTemporaryDir dir;
+  CHECK(dir.isValid());
+  CHECK(fits(32, 32, 512, 128) && !fits(33, 32, 512, 128));
+  CHECK(!fits(0, 1, 1, 1) && !fits(limit + 1, 1, 1, 1) && !fits(1, 1, 0, 1) &&
+        !fits(1, 1, 1, 0));
+  auto path = dir.filePath("Yürüyüş.sprixion");
+  auto png = dir.filePath("kare.png");
+  auto d = walk();
+  CHECK(d.frames.size() == 8 && d.layers.size() == 2 && d.w == 32 && d.h == 32);
+  for (int i = 0; i < 8; i++) {
+    CHECK(d.frames[i].ms == (i % 2 ? 100 : 130));
+    auto img = render(d, i);
+    CHECK(img.pixel(0, 0) == 0 && qAlpha(img.pixel(16, 12)) == 255);
+    CHECK(img != render(d, (i + 1) % 8));
+  }
+  save(d, path);
+  auto zip = read(path);
+  CHECK(zip.startsWith("PK\x03\x04") && zip.contains("document.json") &&
+        zip.contains("cells/"));
+  auto copy = load(path);
+  compare(d, copy);
+  sheet(copy, dir.filePath("robot.walk.png"), 8);
+
+  d.layers[0].visible = false;
+  d.layers[0].locked = true;
+  d.frames[1].tag = "Sekizli yürüyüş";
+  d.layers[1].opacity = 128;
+  d.frames[2].cells[1].set(0, 0, 0x80abcdef);
+  save(d, path);
+  compare(d, load(path));
+  sheet(d, dir.filePath("tagged.png"), 8);
+  auto img = render(d, 2);
+  CHECK(img.pixel(0, 0) == 0x40abcdef);
+  writePng(img, png);
+  CHECK(render(importPng(png), 0) == img);
+  auto oldPng = read(png);
+  CHECK(QDir(dir.path()).mkdir("kare.json"));
+  rejects([&] { exportSheet(d, png); });
+  CHECK(QFileInfo(dir.filePath("kare.json")).isDir() && read(png) == oldPng);
+  rejects([&] { load(png); });
+  CHECK(QFile::resize(png, 32));
+  rejects([&] { importPng(png); });
+  rejects([&] { save(d, dir.filePath("missing/project.sprixion")); });
+  QFile broken(path);
+  CHECK(broken.open(QIODevice::WriteOnly));
+  CHECK(broken.write(zip.left(32)) == 32);
+  broken.close();
+  rejects([&] { load(path); });
+
+  Document wide(2048, 1);
+  for (int i = 1; i < 5; i++)
+    wide.addFrame(i - 1, false);
+  wide.frames.back().cells[0].set(0, 0, red);
+  sheet(wide, dir.filePath("wrapped.png"), 4);
+}
+void canvasTools() {
+  State s;
+  Canvas c(s);
+  c.resize(950, 370);
+  c.show();
+  c.fit();
+  c.refresh();
+  auto q = [&](int x, int y) {
+    return c.origin() + QPoint(x * c.zoom + 4, y * c.zoom + 4);
+  };
+  auto action = [&](Canvas::Tool t, int x, int y, int a, int b) {
+    c.tool = t;
+    QTest::mousePress(&c, Qt::LeftButton, Qt::NoModifier, q(x, y));
+    QTest::mouseMove(&c, q(a, b));
+    QTest::mouseRelease(&c, Qt::LeftButton, Qt::NoModifier, q(a, b));
+  };
+  CHECK(c.zoom == 9);
+  action(Canvas::Rect, 10, 10, 7, 7);
+  CHECK(s.cel().get(7, 7) == c.color && s.cel().get(8, 8) == 0);
+  action(Canvas::Bucket, 8, 8, 8, 8);
+  CHECK(s.cel().get(8, 8) == c.color && !s.cel().get(6, 8));
+  c.filled = true;
+  action(Canvas::Ellipse, 16, 16, 22, 22);
+  CHECK(s.cel().get(19, 19) == c.color);
+  action(Canvas::Select, 2, 2, 1, 1);
+  CHECK(c.selection == QRect(1, 1, 2, 2));
+  action(Canvas::Line, 1, 1, 4, 4);
+  CHECK(s.cel().get(2, 2) == c.color && !s.cel().get(3, 3));
+  c.selection = {};
+  c.mirrorX = true;
+  action(Canvas::Pen, 4, 10, 4, 10);
+  CHECK(s.cel().get(27, 10) == c.color);
+  s.doc.layers[0].locked = true;
+  action(Canvas::Erase, 4, 10, 4, 10);
+  CHECK(s.cel().get(4, 10) == c.color);
+}
+
+void editor() {
+  Editor e;
+  e.resize(1508, 824);
+  e.show();
+  e.activateWindow();
+  QApplication::processEvents();
+  auto *canvas = dynamic_cast<Canvas *>(e.findChild<QWidget *>("canvas"));
+  auto *frames = dynamic_cast<Timeline *>(e.findChild<QWidget *>("frames"));
+  CHECK(canvas && frames && frames->count() == 1);
+  auto button = [&](QString key) {
+    for (auto *b : e.findChildren<QPushButton *>())
+      if (b->shortcut() == QKeySequence(key)) {
+        QTest::mouseClick(b, Qt::LeftButton);
+        return;
+      }
+    throw std::runtime_error("Missing button " + key.toStdString());
+  };
+  auto pos = [&](int x, int y) {
+    int z = canvas->zoom;
+    return canvas->origin() + QPoint(x * z + z / 2, y * z + z / 2);
+  };
+  auto pick = [&](int x, int y) {
+    QTest::mouseClick(canvas, Qt::RightButton, Qt::NoModifier, pos(x, y));
+    return canvas->color;
+  };
+  auto ink = canvas->color;
+  auto cleanTitle = e.windowTitle();
+  QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, pos(4, 8));
+  QTest::mouseMove(canvas, pos(9, 8));
+  QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, pos(13, 8));
+  CHECK(e.windowTitle() != cleanTitle);
+  for (int x = 4; x <= 13; ++x)
+    CHECK(pick(x, 8) == ink);
+  CHECK(!pick(9, 9));
+  QTest::keySequence(canvas, QKeySequence("Ctrl+Z"));
+  CHECK(e.windowTitle() == cleanTitle && !pick(4, 8) && !pick(13, 8));
+  QTest::keySequence(canvas, QKeySequence("Ctrl+Shift+Z"));
+  CHECK(pick(9, 8) == ink);
+  button("Ctrl+D");
+  CHECK(frames->count() == 2 && frames->currentRow() == 1 && pick(9, 8) == ink);
+  CHECK(!canvas->prev.isNull() && canvas->next.isNull());
+  QSpinBox *duration = nullptr;
+  for (auto *spin : e.findChildren<QSpinBox *>())
+    if (spin->suffix().trimmed() == "ms")
+      duration = spin;
+  CHECK(duration && duration->value() == 120);
+  duration->setValue(250);
+  frames->setCurrentRow(0);
+  CHECK(duration->value() == 120);
+  frames->setCurrentRow(1);
+  CHECK(duration->value() == 250);
+  button("E");
+  QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, pos(9, 8));
+  CHECK(!pick(9, 8));
+  frames->setCurrentRow(0);
+  CHECK(pick(9, 8) == ink && canvas->prev.isNull() && !canvas->next.isNull());
+  CHECK(duration->value() == 120);
+  button("Alt+N");
+  CHECK(frames->count() == 3 && frames->currentRow() == 1 && !pick(8, 8));
+  QTest::keySequence(canvas, QKeySequence("Ctrl+Z"));
+  CHECK(frames->count() == 2 && frames->currentRow() == 0);
+  button("B");
+  CHECK(pick(8, 8) == ink);
+  e.reset(walk(), "Robot.sprixion");
+  QApplication::processEvents();
+  QTest::keySequence(canvas, QKeySequence("Ctrl+Z"));
+  CHECK(frames->count() == 8 && frames->currentRow() == 0);
+  CHECK(duration->value() == 130);
+  button("Space");
+  CHECK(canvas->playing && canvas->prev.isNull() && canvas->next.isNull());
+  CHECK(QTest::qWaitFor([&] { return frames->currentRow() != 0; }, 2000));
+  button("Space");
+  CHECK(!canvas->playing);
+  const int robotFrame = frames->currentRow();
+  e.example();
+  QApplication::processEvents();
+  auto language = [&](bool tr) {
+    const auto key = tr ? "langTR" : "langEN";
+    auto *item = e.findChild<QAction *>(key);
+    CHECK(item);
+    item->trigger();
+    QApplication::processEvents();
+    CHECK(turkish() == tr);
+    auto *current = e.findChild<QAction *>(key);
+    CHECK(current && current->isChecked());
+    CHECK(e.menuBar()->actions().front()->text().remove('&') ==
+          (tr ? "Dosya" : "File"));
+    // Menus and timeline are reconstructed on a language change.
+    frames = dynamic_cast<Timeline *>(e.findChild<QWidget *>("frames"));
+    canvas = dynamic_cast<Canvas *>(e.findChild<QWidget *>("canvas"));
+    CHECK(canvas && frames && frames->count() == 10 &&
+          frames->currentRow() == 3);
+  };
+  language(true);
+  if (auto trPath = qEnvironmentVariable("SPRIX_TR_SCREENSHOT");
+      !trPath.isEmpty()) {
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    canvas->fit();
+    QApplication::processEvents();
+    CHECK(e.grab().save(trPath));
+  }
+  language(false);
+  auto *bar = e.findChild<QTabBar *>("documents");
+  CHECK(bar && bar->count() == 2 &&
+        bar->tabText(bar->currentIndex()).contains("hero_knight"));
+  auto path = qEnvironmentVariable("SPRIX_SCREENSHOT");
+  if (!path.isEmpty()) {
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    canvas->fit();
+    QApplication::processEvents();
+    CHECK(e.grab().save(path));
+  }
+  CHECK(QTest::qWaitFor([&] { return canvas->isVisible() && bar->isVisible(); }, 1000));
+  QTest::keySequence(canvas, QKeySequence("Ctrl+W"));
+  QApplication::processEvents();
+  CHECK(bar->count() == 1 && bar->tabText(0).contains("Robot"));
+  CHECK(frames->count() == 8 && frames->currentRow() == robotFrame);
+}
+} // namespace
+
+int main(int argc, char **argv) {
+  QStandardPaths::setTestModeEnabled(true);
+  QTemporaryDir preferences;
+  if (!preferences.isValid())
+    return 1;
+  for (auto format : {QSettings::NativeFormat, QSettings::IniFormat})
+    QSettings::setPath(format, QSettings::UserScope, preferences.path());
+  QLocale::setDefault(QLocale::English);
+  QApplication app(argc, argv);
+  app.setStyle("Fusion");
+  try {
+    drawing();
+    layersAndFrames();
+    history();
+    files();
+    canvasTools();
+    editor();
+  } catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
+  std::cout << "Sprixion acceptance checks passed\n";
+}

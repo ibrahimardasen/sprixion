@@ -1,0 +1,78 @@
+{
+    "frames": [
+        {
+            "durationMs": 130,
+            "h": 32,
+            "id": 2,
+            "index": 0,
+            "w": 32,
+            "x": 0,
+            "y": 0
+        },
+        {
+            "durationMs": 100,
+            "h": 32,
+            "id": 4,
+            "index": 1,
+            "w": 32,
+            "x": 32,
+            "y": 0
+        },
+        {
+            "durationMs": 130,
+            "h": 32,
+            "id": 5,
+            "index": 2,
+            "w": 32,
+            "x": 64,
+            "y": 0
+        },
+        {
+            "durationMs": 100,
+            "h": 32,
+            "id": 6,
+            "index": 3,
+            "w": 32,
+            "x": 96,
+            "y": 0
+        },
+        {
+            "durationMs": 130,
+            "h": 32,
+            "id": 7,
+            "index": 4,
+            "w": 32,
+            "x": 128,
+            "y": 0
+        },
+        {
+            "durationMs": 100,
+            "h": 32,
+            "id": 8,
+            "index": 5,
+            "w": 32,
+            "x": 160,
+            "y": 0
+        },
+        {
+            "durationMs": 130,
+            "h": 32,
+            "id": 9,
+            "index": 6,
+            "w": 32,
+            "x": 192,
+            "y": 0
+        },
+        {
+            "durationMs": 100,
+            "h": 32,
+            "id": 10,
+            "index": 7,
+            "w": 32,
+            "x": 224,
+            "y": 0
+        }
+    ],
+    "image": "walk.png",
+    "version": 1
+}
