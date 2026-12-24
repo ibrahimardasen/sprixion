@@ -16,6 +16,17 @@ The `acceptance` executable is `checks`. It exercises core, I/O and Qt interacti
 
 PR checks cover GCC, Clang with AddressSanitizer and UndefinedBehaviorSanitizer, Windows MSVC, changed-line formatting and selected bugprone clang-tidy rules across `src/` and `tests/`. The sanitizer job disables leak detection. There is no coverage or speed threshold yet.
 
+## Playback timing (#3)
+
+Run `ctest --preset release -V -R acceptance`. The controlled acceptance test measures 2 loops of 40/100/60 ms frames with 10 ms simulated render per frame (400 ms expected).
+
+| Scheduler | Elapsed | Drift |
+| --- | ---: | ---: |
+| Former (before) | 460 ms | +60 ms |
+| New (after) | 400 ms | 0 ms |
+
+These figures reflect simulated scheduling, not a wall-clock guarantee.
+
 ## Baseline at a06cc34 (v0.1.0)
 
 Run the following after configuring the release preset.

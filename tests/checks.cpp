@@ -527,6 +527,129 @@ void editor() {
 }
 } // namespace
 
+namespace spr {
+struct PlaybackTest {
+  static void run() {
+    Document doc(4, 4);
+    doc.frames[0].ms = 40;
+    doc.addFrame(0, false);
+    doc.frames[1].ms = 100;
+    doc.addFrame(1, false);
+    doc.frames[2].ms = 60;
+
+    qint64 now = 1000, renderEnd = 1000;
+    bool startRead = false;
+    Editor e;
+    e.reset(doc, QStringLiteral("Playback.sprixion"));
+    e.playbackNow = [&] {
+      if (startRead) {
+        startRead = false;
+        return now;
+      }
+      return renderEnd;
+    };
+    auto start = [&](int renderMs) {
+      startRead = true;
+      renderEnd = now + renderMs;
+      e.togglePlay();
+      now = renderEnd;
+    };
+    auto fire = [&](int renderMs) {
+      CHECK(e.canvas->playing && e.timer.isActive());
+      renderEnd = now + renderMs;
+      e.timer.stop();
+      CHECK(
+          QMetaObject::invokeMethod(&e.timer, "timeout", Qt::DirectConnection));
+      now = renderEnd;
+    };
+
+    // Mixed durations (40/100/60 ms) with 10 ms render across 2 loops.
+    const qint64 t0 = now;
+    e.loop = true;
+    std::vector<int> intervals;
+    const std::vector<int> expected = {30, 90, 50, 30, 90, 50};
+    for (int k = 0; k < 6; ++k) {
+      if (k == 0)
+        start(10);
+      else
+        fire(10);
+      CHECK(e.canvas->playing && e.s.frame == k % 3);
+      intervals.push_back(e.timer.interval());
+      now += e.timer.interval();
+    }
+    e.stop();
+    CHECK(!e.canvas->playing && !e.timer.isActive());
+    const qint64 elapsed = now - t0;
+    const qint64 drift = elapsed - 400;
+    std::cout << "playback drift: " << drift << " ms (elapsed " << elapsed
+              << " ms, expected 400 ms)\n";
+    CHECK(e.timer.timerType() == Qt::PreciseTimer);
+    CHECK(drift == 0);
+    CHECK(intervals == expected);
+
+    // Non-loop stops after playing the last frame.
+    e.loop = false;
+    e.s.frame = 0;
+    now = 2000;
+    start(10);
+    CHECK(e.canvas->playing && e.s.frame == 0 && e.timer.interval() == 30);
+    now += e.timer.interval();
+    fire(10);
+    CHECK(e.canvas->playing && e.s.frame == 1 && e.timer.interval() == 90);
+    now += e.timer.interval();
+    fire(10);
+    CHECK(e.canvas->playing && e.s.frame == 2 && e.timer.interval() == 50);
+    now += e.timer.interval();
+    fire(10);
+    CHECK(!e.canvas->playing && !e.timer.isActive() && e.s.frame == 2);
+
+    // Stop/restart anchors a fresh epoch.
+    e.loop = true;
+    e.s.frame = 0;
+    now = 3000;
+    start(0);
+    CHECK(e.canvas->playing && e.timer.interval() == 40);
+    e.togglePlay();
+    CHECK(!e.canvas->playing && !e.timer.isActive());
+    now = 9000;
+    start(10);
+    CHECK(e.canvas->playing && e.s.frame == 0 && e.timer.interval() == 30);
+    e.stop();
+
+    // Late callback compensation and incidental refresh preserves deadline.
+    e.s.frame = 0;
+    now = 4000;
+    start(0);
+    CHECK(e.canvas->playing && e.timer.interval() == 40);
+    now = 4055; // 15 ms late + 5 ms render -> 80 ms left until 4140
+    fire(5);
+    CHECK(e.canvas->playing && e.s.frame == 1 && e.timer.interval() == 80);
+    now = 4090;
+    renderEnd = now;
+    e.refresh();
+    CHECK(e.timer.isActive() && e.timer.interval() == 80);
+    now = 4150; // 10 ms past preserved 4140 deadline -> 50 ms left until 4200
+    fire(0);
+    CHECK(e.canvas->playing && e.s.frame == 2 && e.timer.interval() == 50);
+    e.stop();
+
+    // Severe overrun (>= one full duration) rebases deadline to now + duration.
+    e.s.frame = 0;
+    now = 5000;
+    start(0);
+    CHECK(e.canvas->playing && e.timer.interval() == 40);
+    now = 5240; // frame 1 deadline 5140 overrun by 100 ms (full duration)
+    fire(0);
+    CHECK(e.canvas->playing && e.s.frame == 1 && e.timer.interval() == 100);
+    now += e.timer.interval();
+    fire(0);
+    CHECK(e.canvas->playing && e.s.frame == 2 && e.timer.interval() == 60);
+    e.stop();
+    CHECK(!e.canvas->playing && !e.timer.isActive());
+  }
+};
+} // namespace spr
+
 int main(int argc, char **argv) {
   QStandardPaths::setTestModeEnabled(true);
   QTemporaryDir preferences;
@@ -546,6 +669,7 @@ int main(int argc, char **argv) {
     unchangedStrokes();
     canvasTools();
     editor();
+    spr::PlaybackTest::run();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
