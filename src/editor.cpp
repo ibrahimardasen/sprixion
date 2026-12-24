@@ -282,9 +282,10 @@ void Editor::build() {
            dir < 0 ? "-" : "+",
            [this, dir] { canvas->scale(dir, canvas->rect().center()); });
   action(help, tr2("About Sprixion", "Sprixion hakkında"), "", [this] {
-    QMessageBox::about(this, "Sprixion",
-                       "Sprixion 0.1.0\n" + tr2("Pixel art and animation",
-                                                "Piksel çizimi ve animasyon"));
+    QMessageBox::about(
+        this, "Sprixion",
+        "Sprixion " SPRIXION_VERSION "\n" +
+            tr2("Pixel art and animation", "Piksel çizimi ve animasyon"));
   });
   auto *tabrow = row(strip(layout, 34, "tabs"), 3);
   auto *home = button(tabrow, "home", tr2("Start", "Başlangıç"), [] {});

@@ -3,7 +3,7 @@
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   QApplication::setApplicationName("Sprixion");
-  QApplication::setApplicationVersion("0.1.0");
+  QApplication::setApplicationVersion(SPRIXION_VERSION);
   app.setStyle("Fusion");
   spr::Editor editor;
   if (app.arguments().contains("--knight"))
