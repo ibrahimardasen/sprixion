@@ -62,6 +62,6 @@ The value persists in the CMake cache for the `release` preset until you pass `-
 
 ## Review and merge
 
-Keep each PR focused on one behavior or refactor. Run clang-format on edited C++ lines and check the core with `clang-tidy src/document.cpp src/knight.cpp -- -std=c++20 -Isrc`. CI uses LLVM 18. Avoid unrelated formatting.
+Keep each PR focused on one behavior or refactor. Run clang-format on edited C++ lines and, on Linux, analyze all sources and tests with `CXX=clang++ cmake --preset release -B build/tidy && clang-tidy -p build/tidy src/*.cpp tests/*.cpp`. CI uses LLVM 18. Avoid unrelated formatting.
 
 The maintainer checks scope, independent review findings, test evidence, compatibility and relevant screenshots before merging. Resolve discussions and wait for all required checks. Mark inapplicable checks explicitly. Update the [changelog](CHANGELOG.md) for user-visible changes and follow the [testing guide](docs/development/testing.md).
