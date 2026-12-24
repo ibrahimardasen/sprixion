@@ -9,6 +9,7 @@ struct Project {
   uint64_t saved = 0;
 };
 class Editor : public QMainWindow, private Project {
+  friend struct PlaybackTest;
   State &s = history.current;
   Document &d = s.doc;
   std::vector<Project> tabs{1};
@@ -24,6 +25,8 @@ class Editor : public QMainWindow, private Project {
   QSpinBox *duration, *alpha;
   QLabel *status, *coords, *dimensions, *counter, *colorLabel, *zoomLabel;
   QTimer timer;
+  std::function<qint64()> playbackNow;
+  qint64 playbackDeadline = 0;
   bool updating = false, loop = true;
   bool draggingPreview = false;
   QPoint previewOffset;
@@ -33,6 +36,7 @@ class Editor : public QMainWindow, private Project {
   void refresh();
   void stop();
   void showFrame(int);
+  void playFrame(int);
   void change(std::function<void()>);
   void newTab(Document, QString, QString path = {});
   void switchTo(int);

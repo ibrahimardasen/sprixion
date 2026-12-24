@@ -1,6 +1,7 @@
 #include "editor.h"
 #include "icons.h"
 #include "language.h"
+#include <chrono>
 namespace spr {
 class DocumentTabs final : public QTabBar {
 protected:
@@ -116,7 +117,13 @@ static QSpinBox *field(QBoxLayout *layout, int min, int max, int value, int w,
   layout->addWidget(box);
   return box;
 }
-Editor::Editor() {
+static qint64 monotonicMs() {
+  using namespace std::chrono;
+  return static_cast<qint64>(
+      duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
+          .count());
+}
+Editor::Editor() : playbackNow(monotonicMs) {
   resize(1508, 824);
   auto dark = palette();
   for (auto role : {QPalette::Window, QPalette::Button, QPalette::Base})
@@ -161,7 +168,7 @@ Editor::Editor() {
       stop();
       return;
     }
-    showFrame((s.frame + 1) % d.frames.size());
+    playFrame((s.frame + 1) % d.frames.size());
   });
   build();
   reset(Document());
@@ -754,8 +761,16 @@ void Editor::showFrame(int i) {
                    QString("%1/%2").arg(i + 1).arg(d.frames.size()));
   canvas->refresh();
   preview->refresh(d, s.frame, canvas->playing);
-  if (canvas->playing)
-    timer.start(d.frames[i].ms);
+}
+void Editor::playFrame(int i) {
+  const qint64 frameMs = d.frames[i].ms;
+  playbackDeadline += frameMs;
+  showFrame(i);
+  const qint64 now = playbackNow();
+  // Rebase after a long stall so the new frame gets a full display interval.
+  if (now - playbackDeadline >= frameMs)
+    playbackDeadline = now + frameMs;
+  timer.start(int(std::max<qint64>(1, playbackDeadline - now)));
 }
 void Editor::togglePlay() {
   if (canvas->playing) {
@@ -765,7 +780,8 @@ void Editor::togglePlay() {
   canvas->finish();
   canvas->playing = true;
   play->setIcon(icon("pause"));
-  showFrame(s.frame);
+  playbackDeadline = playbackNow();
+  playFrame(s.frame);
 }
 void Editor::stop() {
   canvas->finish();
