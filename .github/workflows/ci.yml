@@ -41,6 +41,7 @@ jobs:
           fi
           cmake --preset "$PRESET"
           cmake --build --preset "$PRESET" --parallel 2
+          cmake --build --preset "$PRESET" --target sprix_benchmark --parallel 2
       - name: Test
         env:
           ASAN_OPTIONS: detect_leaks=0
@@ -62,6 +63,7 @@ jobs:
       - run: vcpkg install "libarchive[core]:x64-windows"
       - run: cmake --preset release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
       - run: cmake --build --preset release --parallel 2
+      - run: cmake --build --preset release --target sprix_benchmark --parallel 2
       - run: ctest --preset release
 
   quality:
