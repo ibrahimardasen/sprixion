@@ -53,18 +53,23 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        with:
-          arch: x64
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
       - run: vcpkg install "libarchive[core]:x64-windows"
-      - run: cmake --preset release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-      - run: cmake --build --preset release --parallel 2
-      - run: cmake --build --preset release --target sprix_benchmark --parallel 2
-      - run: ctest --preset release
+      - name: Configure, build, benchmark, and test
+        shell: pwsh
+        run: |
+          & ./.github/scripts/enter-msvc.ps1
+          cmake --preset release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
+          cmake --build --preset release --parallel 2
+          if ($LASTEXITCODE) { throw "CMake build failed ($LASTEXITCODE)" }
+          cmake --build --preset release --target sprix_benchmark --parallel 2
+          if ($LASTEXITCODE) { throw "Benchmark build failed ($LASTEXITCODE)" }
+          ctest --preset release
+          if ($LASTEXITCODE) { throw "CTest failed ($LASTEXITCODE)" }
 
   quality:
     runs-on: ubuntu-24.04
