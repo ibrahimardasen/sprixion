@@ -41,17 +41,21 @@ Each project tab has its own undo history. Opening a PNG creates a single-layer 
 
 ## Build from source
 
-Install a C++20 compiler, CMake 3.22+, Ninja, Qt 6.4+ (Widgets, Svg, and Test), and the libarchive development files. On Arch Linux, install `base-devel cmake ninja qt6-base qt6-svg libarchive`. If CMake cannot find Qt, set `CMAKE_PREFIX_PATH` to your Qt installation directory.
+Install a C++20 compiler, CMake 3.22+, Ninja, Qt 6.4+ (Widgets, Svg, Test), and libarchive development files. On Arch Linux, install `base-devel cmake ninja qt6-base qt6-svg libarchive`. Set `CMAKE_PREFIX_PATH` if CMake cannot locate Qt.
 
-Run these commands from the repository root. On Windows, use an MSVC developer shell.
+On Windows, open an x64 MSVC Developer PowerShell and add the Qt `bin` directory to `PATH`. If you use vcpkg, replace the first command below with `cmake --preset release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"`.
+
+Run these commands from the repository root.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
 ```
 
-Launch the knight example with `./build/Sprixion --knight` on Linux or `.\build\Sprixion.exe --knight` on Windows. Replace `--knight` with `--demo` for the robot walk or pass a file path such as `examples/hero_knight.sprixion`.
+Launch the app with `./build/release/Sprixion --knight` on Linux or `.\build\release\Sprixion.exe --knight` on Windows. You can also pass `--demo` or `examples/hero_knight.sprixion`.
+
+The release preset generates `build/release/compile_commands.json` for IDE integration. Use the `debug` preset for debug builds in `build/debug`.
 
 See the [packaging workflow](.github/workflows/packages.yml) for Windows and Linux builds and the [Linux packaging script](packaging/linux.sh) for AppImage creation. Give the AppImage execute permission before running it. If FUSE is unavailable, use `--appimage-extract-and-run`.
 
@@ -62,9 +66,11 @@ CTest runs the Qt acceptance suite offscreen. It covers drawing tools, layers, u
 The optional benchmark measures compositing and in-memory 4× scaling for a 256 × 256 project with eight layers and 24 frames. It excludes display and input latency.
 
 ```sh
-cmake --build build --target sprix_benchmark
-./build/sprix_benchmark
+cmake --build --preset release --target sprix_benchmark
+./build/release/sprix_benchmark
 ```
+
+On Windows, run `.\build\release\sprix_benchmark.exe` instead of `./build/release/sprix_benchmark`.
 
 ## Project format and limits
 
