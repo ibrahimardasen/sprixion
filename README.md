@@ -72,3 +72,7 @@ cmake --build build --target sprix_benchmark
 - **Sprite sheets** arrange frames left to right, then top to bottom. The JSON records each frame’s zero-based `index`, persistent `id`, top-left coordinates `x` and `y`, dimensions `w` and `h`, duration in milliseconds (`durationMs`), and `tag`. If the final write fails, export both files again.
 - **Undo history** lasts for the current session. The editor shares 32 × 32 pixel tiles and copies them on write. History retains up to 128 steps with an approximate 128 MiB budget, always keeping the latest step.
 - **Project limits** are 2,048 pixels per side, 512 frames, 128 layers, and 65,536 tile positions across the project. The combined limit prevents reaching every maximum at once. Shrinking the canvas crops the right and bottom edges.
+
+## Development
+
+Start with [Contributing](CONTRIBUTING.md) and the [testing guide](docs/development/testing.md). See the [roadmap](docs/product/roadmap.md), [architecture](docs/architecture/overview.md), [project format](docs/architecture/project-format.md), [release checklist](docs/development/releases.md) and [changelog](CHANGELOG.md).
