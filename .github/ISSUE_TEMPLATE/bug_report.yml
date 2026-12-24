@@ -1,0 +1,59 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Sprixion
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or Commit
+      placeholder: e.g. v0.1.0 or commit SHA
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: Clear and concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Sprixion
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What you expected to happen and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Verifiable conditions confirming the bug is resolved.
+
+  - type: textarea
+    id: artifacts
+    attributes:
+      label: Screenshots, Logs, or Sample .sprixion File
+      description: Remove private data. Attach relevant screenshots, logs or a minimal project ZIP.

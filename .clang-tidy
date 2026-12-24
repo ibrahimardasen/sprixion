@@ -1,0 +1,9 @@
+Checks: >
+  -*,
+  bugprone-integer-division,
+  bugprone-macro-parentheses,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-semicolon,
+  bugprone-use-after-move
+WarningsAsErrors: 'bugprone-*'
+HeaderFilterRegex: '(^|/)src/.*'

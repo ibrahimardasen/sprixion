@@ -1,0 +1,48 @@
+name: Feature Request
+description: Propose a new feature or improvement for Sprixion
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Motivation
+      description: Describe the workflow gap or problem this feature solves.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the desired behavior, UI/UX, or technical approach.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Clear, testable criteria defining when this feature is complete.
+      placeholder: |
+        - [ ] Behavior works on Windows and Linux
+        - [ ] UI strings include English and Turkish via tr2()
+    validations:
+      required: true
+
+  - type: dropdown
+    id: format_impact
+    attributes:
+      label: .sprixion File Format Impact
+      options:
+        - None
+        - Backward-compatible addition
+        - Breaking change / migration needed
+        - Unsure
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional alternative designs or workarounds.
