@@ -21,6 +21,31 @@ ctest --preset release
 
 See [Build from source](README.md#build-from-source) for Windows setup and the IDE compilation database.
 
+## Compiler warnings
+
+All six project targets (`core`, `editor`, `Sprixion`, `checks`, `saveguard_test`, and `sprix_benchmark`) enable warnings privately with no `-Werror` and no suppressions.
+
+- MSVC and `clang-cl` use `/W4`.
+- GCC, Clang, and AppleClang use `-Wall -Wextra -Wpedantic -Wnon-virtual-dtor`.
+
+The opt-in `SPRIXION_STRICT_WARNINGS` option defaults to `OFF` and adds `-Wshadow -Wconversion` on GNU-like compilers only to keep existing diagnostics out of the default build.
+
+Enable strict warnings in the `release` preset.
+
+```sh
+cmake --preset release -DSPRIXION_STRICT_WARNINGS=ON
+cmake --build --preset release
+```
+
+Disable strict warnings in the `release` preset.
+
+```sh
+cmake --preset release -DSPRIXION_STRICT_WARNINGS=OFF
+cmake --build --preset release
+```
+
+The value persists in the CMake cache for the `release` preset until you pass `-DSPRIXION_STRICT_WARNINGS=OFF` or remove its build directory.
+
 ## Coding Conventions
 
 - Keep the C++20 `core` library independent of Qt. Place UI code in the Qt 6 Widgets `editor` target.
