@@ -71,7 +71,7 @@ jobs:
       - name: Install LLVM tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-format-18 clang-tidy-18
+          sudo apt-get install -y clang-format-18 clang-tidy-18 clang-18 ninja-build qt6-base-dev qt6-svg-dev libarchive-dev
       # The PR merge commit's first parent is the target branch.
       - name: Check formatting on changed lines
         shell: bash
@@ -79,5 +79,9 @@ jobs:
           git diff -U0 HEAD^ HEAD -- 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' |
             clang-format-diff-18 -p1 -i -binary clang-format-18
           git diff --exit-code
-      - name: Analyze Qt-independent core
-        run: clang-tidy-18 src/document.cpp src/knight.cpp -- -std=c++20 -Isrc
+      - name: Analyze project sources and tests
+        env:
+          CXX: clang++-18
+        run: |
+          cmake --preset release
+          clang-tidy-18 -p build/release src/*.cpp tests/*.cpp

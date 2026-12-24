@@ -86,7 +86,9 @@ void PalettePanel::paintEvent(QPaintEvent *) {
   int cw = box.width() / 10, ch = std::min(cw, box.height() / 5);
   p.setPen(QPen(QColor("#d3d3d3"), 1.5));
   p.save();
-  p.translate(box.x() + cw / 2, box.y() + ch / 2);
+  const int centerX = box.x() + cw / 2;
+  const int centerY = box.y() + ch / 2;
+  p.translate(centerX, centerY);
   p.rotate(42);
   p.drawRect(QRectF(-1.7, -6, 3.4, 10));
   p.drawLine(QPointF(-1.7, -3), QPointF(1.7, -3));

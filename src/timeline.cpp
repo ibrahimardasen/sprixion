@@ -246,7 +246,8 @@ void Timeline::paintEvent(QPaintEvent *) {
       p.setRenderHint(QPainter::Antialiasing);
       p.setPen(QPen(dot, 1.1));
       p.setBrush(empty ? QBrush(Qt::NoBrush) : QBrush(dot));
-      p.drawEllipse(QPointF(x + column / 2, mid), 5, 5);
+      const int centerX = x + column / 2;
+      p.drawEllipse(QPointF(centerX, mid), 5, 5);
       p.setBrush(Qt::NoBrush);
       p.setRenderHint(QPainter::Antialiasing, false);
     }

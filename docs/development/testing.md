@@ -14,7 +14,7 @@ Follow [the contributor guide](../../CONTRIBUTING.md) for a release build. The d
 
 The `acceptance` executable is `checks`. It exercises core, I/O and Qt interactions together. Linux adds `interrupted_save`, which limits file size in its own process. Keep tests isolated from user settings and original examples. Add focused suites when a subsystem needs independent setup. Manual QA remains necessary for real display and input behavior.
 
-PR checks cover GCC, Clang with AddressSanitizer and UndefinedBehaviorSanitizer, Windows MSVC, changed-line formatting and selected core clang-tidy rules. The sanitizer job disables leak detection. There is no coverage or speed threshold yet.
+PR checks cover GCC, Clang with AddressSanitizer and UndefinedBehaviorSanitizer, Windows MSVC, changed-line formatting and selected bugprone clang-tidy rules across `src/` and `tests/`. The sanitizer job disables leak detection. There is no coverage or speed threshold yet.
 
 ## Baseline at a06cc34 (v0.1.0)
 
