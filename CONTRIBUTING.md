@@ -19,6 +19,8 @@ cmake --build --preset release
 ctest --preset release
 ```
 
+See [Build from source](README.md#build-from-source) for Windows setup and the IDE compilation database.
+
 ## Coding Conventions
 
 - Keep the C++20 `core` library independent of Qt. Place UI code in the Qt 6 Widgets `editor` target.
