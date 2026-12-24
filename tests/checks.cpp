@@ -159,6 +159,67 @@ void sheet(const Document &d, const QString &path, int cols) {
   }
 }
 
+void shippedExamples() {
+  QDir examples(QStringLiteral(SPRIXION_EXAMPLES_DIR));
+  CHECK(examples.exists());
+  QTemporaryDir out;
+  CHECK(out.isValid());
+  const auto roundTrip = [&](const Document &doc, const QString &name) {
+    const auto path = out.filePath(name);
+    save(doc, path);
+    const auto saved = load(path);
+    compare(doc, saved);
+    CHECK(saved.next == doc.next);
+  };
+  const auto knight =
+      load(examples.filePath(QStringLiteral("hero_knight.sprixion")));
+  CHECK(knight.w == 64 && knight.h == 64 && knight.next == 17);
+  CHECK(knight.layers.size() == 6u && knight.frames.size() == 10u);
+  const int knightIds[] = {1, 3, 4, 5, 6, 7};
+  const char *knightNames[] = {"BG Ref",    "Shadow",         "Cape",
+                               "Hero Body", "Weapon (Sword)", "FX / Slash"};
+  for (size_t i = 0; i < knight.layers.size(); ++i) {
+    const auto &l = knight.layers[i];
+    CHECK(l.id == knightIds[i] && l.name == knightNames[i] && !l.locked);
+    CHECK(l.visible == (i != 0) && l.opacity == (i == 1 ? 128 : 255));
+  }
+  const int kFrames[] = {2, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+  const int kMs[] = {125, 125, 125, 100, 120, 70, 75, 125, 90, 135};
+  const char *kTags[] = {"Idle",   "Idle",   "Idle",   "Idle", "Attack",
+                         "Attack", "Attack", "Attack", "Hit",  "Hit"};
+  for (size_t i = 0; i < knight.frames.size(); ++i) {
+    const auto &f = knight.frames[i];
+    CHECK(f.id == kFrames[i] && f.ms == kMs[i] && f.tag == kTags[i]);
+    CHECK(f.cells.size() == knight.layers.size());
+  }
+  CHECK(knight.frames[0].cells[3].get(29, 12) == 0xFF201B39u);
+  CHECK(knight.frames[0].cells[3].get(30, 12) == 0xFF201B39u);
+  CHECK(knight.frames[1].cells[3].get(29, 13) == 0xFF201B39u);
+  CHECK(knight.frames[1].cells[3].get(30, 13) == 0xFF201B39u);
+  roundTrip(knight, QStringLiteral("hero_knight.sprixion"));
+  const auto walk = load(examples.filePath(QStringLiteral("walk.sprixion")));
+  CHECK(walk.w == 32 && walk.h == 32 && walk.next == 11);
+  CHECK(walk.layers.size() == 2u && walk.frames.size() == 8u);
+  const int walkIds[] = {1, 3};
+  const char *walkNames[] = {"Adımlar", "Gövde"};
+  for (size_t i = 0; i < walk.layers.size(); ++i) {
+    const auto &l = walk.layers[i];
+    CHECK(l.id == walkIds[i] && l.name == walkNames[i] && !l.locked);
+    CHECK(l.visible && l.opacity == 255);
+  }
+  const int wFrames[] = {2, 4, 5, 6, 7, 8, 9, 10};
+  for (size_t i = 0; i < walk.frames.size(); ++i) {
+    const auto &f = walk.frames[i];
+    CHECK(f.id == wFrames[i] && f.ms == (i % 2 == 0 ? 130 : 100));
+    CHECK(f.tag.empty() && f.cells.size() == walk.layers.size());
+  }
+  CHECK(walk.frames[0].cells[1].get(13, 3) == 0xFF192039u);
+  CHECK(walk.frames[0].cells[1].get(14, 3) == 0xFFFFB35Bu);
+  CHECK(walk.frames[1].cells[1].get(13, 2) == 0xFF192039u);
+  CHECK(walk.frames[1].cells[1].get(14, 2) == 0xFFFFB35Bu);
+  roundTrip(walk, QStringLiteral("walk.sprixion"));
+}
+
 void files() {
   QTemporaryDir dir;
   CHECK(dir.isValid());
@@ -389,6 +450,7 @@ int main(int argc, char **argv) {
     layersAndFrames();
     history();
     files();
+    shippedExamples();
     canvasTools();
     editor();
   } catch (const std::exception &e) {
