@@ -42,6 +42,7 @@ private:
   bool panning = false, painting = false, selecting = false;
   std::vector<Point> path;
   Cel before{1, 1};
+  size_t changedPixels = 0;
   QImage image, shape;
   QRect shapeBounds;
   Point start{}, hover{-1, -1};

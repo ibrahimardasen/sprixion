@@ -276,6 +276,98 @@ void files() {
   wide.frames.back().cells[0].set(0, 0, red);
   sheet(wide, dir.filePath("wrapped.png"), 4);
 }
+void unchangedStrokes() {
+  History h;
+  Canvas c(h.current);
+  c.resize(950, 370);
+  c.show();
+  c.fit();
+  c.refresh();
+  int edits = 0;
+  c.begin = [&] { h.checkpoint(); };
+  c.changed = [&] { ++edits; };
+  auto q = [&](int x, int y) {
+    return c.origin() + QPoint(x * c.zoom + 4, y * c.zoom + 4);
+  };
+  auto stroke = [&](Canvas::Tool t, std::initializer_list<QPoint> pts) {
+    c.tool = t;
+    auto i = pts.begin();
+    QTest::mousePress(&c, Qt::LeftButton, Qt::NoModifier, q(i->x(), i->y()));
+    for (++i; i != pts.end(); ++i)
+      QTest::mouseMove(&c, q(i->x(), i->y()));
+    QTest::mouseRelease(&c, Qt::LeftButton, Qt::NoModifier,
+                        q((i - 1)->x(), (i - 1)->y()));
+  };
+  auto step = [&](bool r) {
+    bool ok = h.go(r);
+    c.refresh();
+    return ok;
+  };
+  auto at = [&](int x, int y) { return h.current.cel().get(x, y); };
+  stroke(Canvas::Pen, {{2, 2}});
+  stroke(Canvas::Pen, {{6, 6}});
+  CHECK(at(6, 6) == c.color && edits > 0);
+  CHECK(step(false) && !at(6, 6));
+  uint64_t saved = h.current.revision;
+  edits = 0;
+  auto noop = [&](Canvas::Tool t, int x, int y, int a, int b) {
+    stroke(t, {{x, y}, {a, b}});
+    CHECK(h.current.revision == saved && !edits);
+  };
+  noop(Canvas::Erase, 4, 4, 4, 4);
+  noop(Canvas::Pen, 2, 2, 2, 2);
+  noop(Canvas::Line, 2, 2, 2, 2);
+  c.tolerance = 0;
+  noop(Canvas::Bucket, 2, 2, 2, 2);
+  c.dither = 1;
+  noop(Canvas::Pen, 1, 0, 1, 0);
+  c.dither = 0;
+  c.tolerance = 10;
+  for (bool k : {true, false}) {
+    c.contiguous = k;
+    noop(Canvas::Bucket, 2, 2, 2, 2);
+  }
+  c.tolerance = 0;
+  c.contiguous = true;
+  CHECK(step(true) && at(6, 6) == c.color);
+  stroke(Canvas::Pen, {{2, 2}, {3, 2}, {4, 2}});
+  CHECK(at(3, 2) == c.color && at(4, 2) == c.color);
+  CHECK(step(false) && at(2, 2) == c.color && !at(3, 2) && !at(4, 2));
+  stroke(Canvas::Pen, {{8, 8}});
+  CHECK(at(8, 8) == c.color && !step(true));
+  stroke(Canvas::Pen, {{10, 10}});
+  stroke(Canvas::Pen, {{11, 11}});
+  stroke(Canvas::Pen, {{14, 14}});
+  CHECK(at(14, 14) == c.color);
+  CHECK(step(false) && !at(14, 14));
+  c.perfect = true;
+  saved = h.current.revision;
+  edits = 0;
+  stroke(Canvas::Pen, {{10, 10}, {11, 10}, {11, 11}});
+  CHECK(!at(11, 10) && at(10, 10) == c.color && at(11, 11) == c.color &&
+        h.current.revision == saved && !edits);
+  CHECK(step(true) && at(14, 14) == c.color);
+  auto similarColor = c.color ^ 0x00000200u;
+  h.current.cel().set(1, 8, c.color);
+  h.current.cel().set(2, 8, c.color);
+  h.current.cel().set(3, 8, similarColor);
+  h.current.cel().set(1, 10, similarColor);
+  c.refresh();
+  c.tolerance = 10;
+  c.contiguous = true;
+  saved = h.current.revision;
+  edits = 0;
+  stroke(Canvas::Bucket, {{1, 8}});
+  CHECK(at(3, 8) == c.color && at(1, 10) == similarColor &&
+        h.current.revision != saved && edits > 0);
+  CHECK(step(false) && at(3, 8) == similarColor && at(2, 8) == c.color &&
+        at(1, 8) == c.color);
+  c.tolerance = 0;
+  c.changed = {};
+  stroke(Canvas::Pen, {{12, 12}});
+  CHECK(at(12, 12) == c.color);
+}
+
 void canvasTools() {
   State s;
   Canvas c(s);
@@ -451,6 +543,7 @@ int main(int argc, char **argv) {
     history();
     files();
     shippedExamples();
+    unchangedStrokes();
     canvasTools();
     editor();
   } catch (const std::exception &e) {
