@@ -194,9 +194,15 @@ void Canvas::put(Point a, bool restore) {
   auto paint = [&](Point q) {
     if (!allowed(q))
       return;
-    Pixel ink = restore ? before.get(q.x, q.y) : (tool == Erase ? 0 : color);
-    if (s.cel().get(q.x, q.y) == ink)
+    Pixel old = s.cel().get(q.x, q.y);
+    Pixel base = before.get(q.x, q.y);
+    Pixel ink = restore ? base : (tool == Erase ? 0 : color);
+    if (old == ink)
       return;
+    if (old != base)
+      changedPixels--;
+    if (ink != base)
+      changedPixels++;
     s.cel().set(q.x, q.y, ink);
     image.setPixel(q.x, q.y, s.doc.composite(s.frame, q.x, q.y));
   };
@@ -271,9 +277,18 @@ void Canvas::bucket(Point a) {
   Pixel src = s.cel().get(a.x, a.y);
   if (!tolerance && src == color)
     return;
-  if (begin)
-    begin();
   int w = s.doc.w, h = s.doc.h;
+  bool edited = false;
+  auto write = [&](int x, int y) {
+    if (s.cel().get(x, y) == color)
+      return;
+    if (!edited) {
+      if (begin)
+        begin();
+      edited = true;
+    }
+    s.cel().set(x, y, color);
+  };
   auto matches = [&](int x, int y) {
     Pixel q = s.cel().get(x, y);
     for (int k = 0; k < 32; k += 8)
@@ -285,10 +300,13 @@ void Canvas::bucket(Point a) {
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++)
         if (allowed({x, y}) && matches(x, y))
-          s.cel().set(x, y, color);
-  } else if (!tolerance && selection.isEmpty())
+          write(x, y);
+  } else if (!tolerance && selection.isEmpty()) {
+    if (begin)
+      begin();
     fill(s.cel(), w, h, a, color);
-  else {
+    edited = true;
+  } else {
     QBitArray seen(w * h);
     std::vector<Point> todo;
     auto add = [&](int x, int y) {
@@ -302,13 +320,15 @@ void Canvas::bucket(Point a) {
     while (!todo.empty()) {
       auto [x, y] = todo.back();
       todo.pop_back();
-      s.cel().set(x, y, color);
+      write(x, y);
       add(x - 1, y);
       add(x + 1, y);
       add(x, y - 1);
       add(x, y + 1);
     }
   }
+  if (!edited)
+    return;
   if (changed)
     changed();
   else
@@ -358,10 +378,9 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
     bucket(a);
     return;
   }
-  if (begin)
-    begin();
   painting = true;
   before = s.cel();
+  changedPixels = 0;
   path.clear();
   extend(a);
 }
@@ -409,11 +428,23 @@ void Canvas::finish() {
           put({x + shapeBounds.left(), y + shapeBounds.top()});
     shape = {};
   }
+  bool edited = changedPixels != 0;
+  // Swap so begin() checkpoints the pre-stroke cel without copying.
+  std::swap(s.cel(), before);
+  if (edited) {
+    if (begin)
+      begin();
+    std::swap(s.cel(), before);
+  }
   before = Cel(1, 1);
-  if (changed)
-    changed();
-  else
-    refresh();
+  changedPixels = 0;
+  if (edited) {
+    if (changed)
+      changed();
+    else
+      refresh();
+  } else
+    update();
 }
 void Canvas::mouseReleaseEvent(QMouseEvent *e) {
   if (painting || selecting)
