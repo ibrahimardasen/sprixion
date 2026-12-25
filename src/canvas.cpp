@@ -2,6 +2,7 @@
 #include "language.h"
 #include <cmath>
 namespace spr {
+static constexpr int minZoom = 1, maxZoom = 96, rulerSize = 22;
 Canvas::Canvas(State &state) : s(state) {
   setObjectName("canvas");
   setMinimumSize(160, 120);
@@ -24,21 +25,62 @@ bool Canvas::inside(Point p) const {
 bool Canvas::allowed(Point p) const {
   return inside(p) && (selection.isEmpty() || selection.contains(p.x, p.y));
 }
+Canvas::View Canvas::view() const { return {zoom, pan, selection}; }
+void Canvas::setView(const View &v) {
+  zoom = std::clamp(v.zoom, minZoom, maxZoom);
+  pan = v.pan;
+  selection = v.selection;
+  ++viewVersion;
+  update();
+  if (scaled)
+    scaled();
+}
+void Canvas::clampView() {
+  const int oldZoom = zoom;
+  const QPoint oldPan = pan;
+  const QRect oldSelection = selection;
+  zoom = std::clamp(zoom, minZoom, maxZoom);
+  const QRect bounds(0, 0, s.doc.w, s.doc.h);
+  selection = selection.isEmpty() ? QRect{} : selection.intersected(bounds);
+  if (selection.isEmpty())
+    selection = {};
+  const QRect viewport = rect().adjusted(rulerSize, rulerSize, 0, 0);
+  if (!viewport.isEmpty() && s.doc.w > 0 && s.doc.h > 0) {
+    const QPoint base((width() - s.doc.w * zoom) / 2,
+                      (height() - s.doc.h * zoom) / 2);
+    const int cw = s.doc.w * zoom;
+    const int ch = s.doc.h * zoom;
+    const QPoint pos = base + pan;
+    const int x =
+        std::clamp(pos.x(), viewport.left() + 1 - cw, viewport.right());
+    const int y =
+        std::clamp(pos.y(), viewport.top() + 1 - ch, viewport.bottom());
+    pan = QPoint(x, y) - base;
+  }
+  if (zoom != oldZoom || pan != oldPan || selection != oldSelection)
+    ++viewVersion;
+  update();
+  if (scaled)
+    scaled();
+}
 void Canvas::fit() {
-  zoom = std::clamp(
-      std::min((width() - 64) / s.doc.w, (height() - 64) / s.doc.h), 1, 96);
+  zoom =
+      std::clamp(std::min((width() - 64) / s.doc.w, (height() - 64) / s.doc.h),
+                 minZoom, maxZoom);
   pan = {};
+  ++viewVersion;
   update();
   if (scaled)
     scaled();
 }
 void Canvas::scale(int delta, QPoint center) {
-  int z = std::clamp(zoom + delta, 1, 96);
+  int z = std::clamp(zoom + delta, minZoom, maxZoom);
   if (z == zoom)
     return;
   auto pos = center - (center - origin()) * double(z) / zoom;
   zoom = z;
   pan += pos - origin();
+  ++viewVersion;
   update();
   if (scaled)
     scaled();
@@ -256,6 +298,7 @@ void Canvas::extend(Point t) {
   if (selecting) {
     QPoint a(start.x, start.y), b(t.x, t.y);
     selection = dragBounds(a, b);
+    ++viewVersion;
     if (selectionChanged)
       selectionChanged();
   } else if (tool == Line || tool == Rect || tool == Ellipse) {
@@ -345,6 +388,7 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
   auto a = pixel(e->pos());
   if (tool == Select && (!inside(a) || e->button() == Qt::RightButton)) {
     selection = {};
+    ++viewVersion;
     if (selectionChanged)
       selectionChanged();
     update();
@@ -387,6 +431,7 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
 void Canvas::mouseMoveEvent(QMouseEvent *e) {
   if (panning) {
     pan = e->pos() - anchor;
+    ++viewVersion;
     update();
     return;
   }
