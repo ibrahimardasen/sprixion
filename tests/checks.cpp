@@ -856,7 +856,8 @@ struct LockedLayerTest {
     e.refresh();
     CHECK(e.d.layers.size() == 2 && e.s.layer == 1);
 
-    // Delete via timeline toolbar button (leaves one layer for last-layer checks).
+    // Delete via timeline toolbar button (leaves one layer for last-layer
+    // checks).
     QTest::mouseClick(toolButton(e, "Delete layer"), Qt::LeftButton);
     CHECK(e.d.layers.size() == 1 && e.s.layer == 0);
 
@@ -888,8 +889,8 @@ struct LockedLayerTest {
     assertLockedFeedback();
     compareDocs(lockedSingleDoc, e.d);
     CHECK(e.s.revision == lockedSingleRev && e.saved == lockedSingleRev &&
-          e.windowTitle() == lockedSingleTitle &&
-          e.history.can(false) && !e.history.can(true));
+          e.windowTitle() == lockedSingleTitle && e.history.can(false) &&
+          !e.history.can(true));
 
     // Unlocking restores the unlocked state, and undo re-locks it cleanly.
     e.frames->toggleLock(0);
