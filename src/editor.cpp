@@ -230,7 +230,7 @@ void Editor::build() {
   auto undo = [this](bool redo) {
     stop();
     if (history.go(redo)) {
-      canvas->selection = {};
+      canvas->clampView();
       refresh();
     }
   };
@@ -744,10 +744,14 @@ void Editor::updateTitle() {
 void Editor::refresh() {
   updateTitle();
   dimensions->setText(QString("%1×%2").arg(d.w).arg(d.h));
-  status->setText(tr2("Right-click: pick color     •     Middle button: pan    "
-                      " •     Wheel: zoom",
-                      "Sağ tık: renk al     •     Orta tuş: taşı     •     "
-                      "Tekerlek: yakınlaştır"));
+  if (canvas->selection.isEmpty())
+    status->setText(
+        tr2("Right-click: pick color     •     Middle button: pan    "
+            " •     Wheel: zoom",
+            "Sağ tık: renk al     •     Orta tuş: taşı     •     "
+            "Tekerlek: yakınlaştır"));
+  else
+    canvas->selectionChanged();
   showFrame(s.frame);
   canvas->scaled();
 }
@@ -846,16 +850,27 @@ void Editor::reset(Document doc, QString name, QString path) {
   file = path;
   caption = name;
   saved = 0;
+  ++viewToken;
   canvas->selection = {};
-  refresh();
   canvas->fit();
-  QTimer::singleShot(0, this, [this] { canvas->fit(); });
+  view = canvas->view();
+  const uint64_t token = viewToken;
+  const Canvas::View initial = view;
+  const uint64_t serial = canvas->viewSerial();
+  refresh();
+  QTimer::singleShot(0, this, [this, token, initial, serial] {
+    if (token != viewToken || canvas->busy() ||
+        canvas->viewSerial() != serial || canvas->view() != initial)
+      return;
+    canvas->fit();
+  });
 }
 void Editor::newTab(Document doc, QString name, QString path) {
   stop();
   if (!file.isEmpty() || s.revision || history.can(true) || !s.cel().empty() ||
       name.isEmpty() || d.w != 32 || d.h != 32 || d.frames.size() > 1 ||
       d.layers.size() > 1) {
+    view = canvas->view();
     tabs[active] = std::move(static_cast<Project &>(*this));
     tabs.emplace_back();
     active = tabs.size() - 1;
@@ -876,14 +891,15 @@ void Editor::switchTo(int index) {
   if (index == active)
     return;
   stop();
+  view = canvas->view();
   tabs[active] = std::move(static_cast<Project &>(*this));
   active = index;
   static_cast<Project &>(*this) = std::move(tabs[index]);
+  ++viewToken;
   QSignalBlocker guard(bar);
   bar->setCurrentIndex(index);
-  canvas->selection = {};
+  canvas->setView(view);
   refresh();
-  canvas->fit();
 }
 void Editor::closeTab(int index) {
   if (index < 0 || index >= int(tabs.size()))
@@ -900,10 +916,10 @@ void Editor::closeTab(int index) {
   bar->removeTab(index);
   active = std::min(index, int(tabs.size()) - 1);
   static_cast<Project &>(*this) = std::move(tabs[active]);
+  ++viewToken;
   bar->setCurrentIndex(active);
-  canvas->selection = {};
+  canvas->setView(view);
   refresh();
-  canvas->fit();
 }
 void Editor::closeEvent(QCloseEvent *e) {
   const int original = active;
@@ -1083,8 +1099,10 @@ void Editor::sizeDialog(bool create) {
             "Bu boyut, katman ve kare sayısı için çok büyük."));
     return;
   }
-  canvas->selection = {};
-  change([&] { d.resize(w->value(), h->value()); });
-  canvas->fit();
+  ++viewToken;
+  change([&] {
+    d.resize(w->value(), h->value());
+    canvas->clampView();
+  });
 }
 } // namespace spr

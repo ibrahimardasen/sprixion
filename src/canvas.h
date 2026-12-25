@@ -5,6 +5,12 @@ namespace spr {
 class Canvas : public QWidget {
 public:
   explicit Canvas(State &);
+  struct View {
+    int zoom = 9;
+    QPoint pan;
+    QRect selection;
+    bool operator==(const View &) const = default;
+  };
   enum Tool {
     Pen,
     Erase,
@@ -28,6 +34,11 @@ public:
   QImage prev, next;
   QRect selection;
   QPoint origin() const;
+  View view() const;
+  void setView(const View &);
+  void clampView();
+  uint64_t viewSerial() const { return viewVersion; }
+  bool busy() const { return panning || painting || selecting; }
   void fit();
   void scale(int, QPoint);
   void refresh();
@@ -39,6 +50,7 @@ public:
 private:
   State &s;
   QPoint pan, anchor;
+  uint64_t viewVersion = 0;
   bool panning = false, painting = false, selecting = false;
   std::vector<Point> path;
   Cel before{1, 1};

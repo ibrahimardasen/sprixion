@@ -900,6 +900,360 @@ struct LockedLayerTest {
     CHECK(e.d.layers[0].locked);
   }
 };
+
+struct TabViewStateTest {
+  static QPoint canvasPan(const Canvas &c, const Document &d) {
+    return c.origin() - QPoint((c.width() - d.w * c.zoom) / 2,
+                               (c.height() - d.h * c.zoom) / 2);
+  }
+  static void dragPan(Canvas *c, QPoint delta) {
+    const QPoint start = c->rect().center();
+    QTest::mousePress(c, Qt::MiddleButton, Qt::NoModifier, start);
+    QTest::mouseMove(c, start + delta);
+    QTest::mouseRelease(c, Qt::MiddleButton, Qt::NoModifier, start + delta);
+  }
+  static QAction *menuAction(Editor &e, const QString &menuTitle,
+                             const QString &actionText) {
+    for (auto *m : e.menuBar()->findChildren<QMenu *>(
+             QString(), Qt::FindDirectChildrenOnly)) {
+      if (m->title().remove('&') == menuTitle) {
+        for (auto *a : m->actions())
+          if (a->text() == actionText)
+            return a;
+      }
+    }
+    throw std::runtime_error("Missing menu action " + menuTitle.toStdString() +
+                             " -> " + actionText.toStdString());
+  }
+  static void run() {
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    Editor e;
+    e.resize(1508, 824);
+    e.show();
+    e.activateWindow();
+    QApplication::processEvents();
+
+    auto *canvas = e.canvas;
+    auto checkLabels = [&](const QRect &expectedSel) {
+      CHECK(e.zoomLabel->text() == QString("%1%").arg(canvas->zoom * 100));
+      CHECK(e.dimensions->text() == QString("%1×%2").arg(e.d.w).arg(e.d.h));
+      if (expectedSel.isEmpty())
+        CHECK(!e.status->text().startsWith(tr2("Selection", "Seçim")));
+      else
+        CHECK(e.status->text() ==
+              tr2("Selection", "Seçim") + QString("  %1 × %2")
+                                              .arg(expectedSel.width())
+                                              .arg(expectedSel.height()));
+    };
+    auto checkCanvasVisible = [&] {
+      const QRect area(canvas->origin(),
+                       QSize(e.d.w * canvas->zoom, e.d.h * canvas->zoom));
+      CHECK(!area.intersected(canvas->rect().adjusted(22, 22, 0, 0)).isEmpty());
+    };
+    auto resizeDoc = [&](int w, int h) {
+      QTimer::singleShot(0, &e, [w, h] {
+        auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        CHECK(dlg);
+        auto spins = dlg->findChildren<QSpinBox *>();
+        CHECK(spins.size() >= 2);
+        spins[0]->setValue(w);
+        spins[1]->setValue(h);
+        dlg->accept();
+      });
+      e.sizeDialog(false);
+    };
+
+    // Reusing the untouched initial empty tab resets it to fit and unselected.
+    canvas->scale(4, canvas->rect().center());
+    dragPan(canvas, QPoint(24, -12));
+    canvas->selection = QRect(2, 2, 5, 5);
+    e.newTab(Document(32, 32), QStringLiteral("TabA.sprixion"));
+    QApplication::processEvents();
+    CHECK(e.bar->count() == 1 && e.active == 0);
+    const int fitZoomA0 = std::clamp(
+        std::min((canvas->width() - 64) / 32, (canvas->height() - 64) / 32), 1,
+        96);
+    CHECK(canvas->zoom == fitZoomA0 &&
+          canvasPan(*canvas, e.d) == QPoint(0, 0) &&
+          canvas->selection.isEmpty());
+    checkLabels({});
+
+    // Give Tab A content so newTab opens a second tab instead of reusing it.
+    e.change([&] { e.s.cel().set(1, 1, red); });
+    e.saved = e.s.revision;
+    e.updateTitle();
+
+    // 1. Two-tab round trip with distinct zoom, pan, and selection.
+    const uint64_t revA = e.s.revision;
+    const uint64_t savedA = e.saved;
+    const QString titleA = e.bar->tabText(0);
+    canvas->scale(5, canvas->rect().center());
+    const QPoint panBeforeDragA = canvasPan(*canvas, e.d);
+    dragPan(canvas, QPoint(45, -25));
+    const QRect selA(3, 4, 7, 5);
+    canvas->selection = selA;
+    canvas->selectionChanged();
+    const int zoomA = canvas->zoom;
+    const QPoint panA = canvasPan(*canvas, e.d);
+    CHECK(zoomA == fitZoomA0 + 5 && panA == panBeforeDragA + QPoint(45, -25) &&
+          canvas->selection == selA);
+    CHECK(e.s.revision == revA && e.saved == savedA &&
+          e.bar->tabText(0) == titleA);
+    checkLabels(selA);
+
+    // Open Tab B (48x24); it must start fit and unselected, without dirtying A.
+    e.newTab(Document(48, 24), QStringLiteral("TabB.sprixion"));
+    CHECK(e.bar->count() == 2 && e.active == 1);
+    CHECK(canvas->selection.isEmpty());
+    CHECK(canvasPan(*canvas, e.d) == QPoint(0, 0));
+    const int fitZoomB = std::clamp(
+        std::min((canvas->width() - 64) / 48, (canvas->height() - 64) / 24), 1,
+        96);
+    CHECK(canvas->zoom == fitZoomB);
+    QApplication::processEvents();
+    CHECK(canvas->zoom == fitZoomB && canvasPan(*canvas, e.d) == QPoint(0, 0) &&
+          canvas->selection.isEmpty());
+    CHECK(e.tabs[0].history.current.revision == revA &&
+          e.tabs[0].saved == savedA && !e.bar->tabText(0).endsWith(" *"));
+
+    const uint64_t revB = e.s.revision;
+    const uint64_t savedB = e.saved;
+    canvas->scale(3, canvas->rect().center());
+    dragPan(canvas, QPoint(-60, 30));
+    const QRect selB(10, 5, 12, 8);
+    canvas->selection = selB;
+    canvas->selectionChanged();
+    const int zoomB = canvas->zoom;
+    const QPoint panB = canvasPan(*canvas, e.d);
+    CHECK(zoomB != zoomA && panB != panA && selB != selA);
+    checkLabels(selB);
+
+    // Switch back to Tab A via switchTo and process events.
+    e.switchTo(0);
+    QApplication::processEvents();
+    CHECK(canvas->zoom == zoomA && canvasPan(*canvas, e.d) == panA &&
+          canvas->selection == selA);
+    CHECK(e.s.revision == revA && e.saved == savedA &&
+          !e.bar->tabText(0).endsWith(" *"));
+    checkLabels(selA);
+
+    // Switch to Tab B via QTabBar signal and process events.
+    e.bar->setCurrentIndex(1);
+    QApplication::processEvents();
+    CHECK(canvas->zoom == zoomB && canvasPan(*canvas, e.d) == panB &&
+          canvas->selection == selB);
+    CHECK(e.s.revision == revB && e.saved == savedB &&
+          !e.bar->tabText(1).endsWith(" *"));
+    checkLabels(selB);
+
+    // 2. Fresh Tab C has no state leakage; closing it restores Tab B.
+    e.newTab(Document(16, 16), QStringLiteral("TabC.sprixion"));
+    QApplication::processEvents();
+    const int fitZoomC = std::clamp(
+        std::min((canvas->width() - 64) / 16, (canvas->height() - 64) / 16), 1,
+        96);
+    CHECK(e.bar->count() == 3 && e.active == 2);
+    CHECK(canvas->zoom == fitZoomC && canvasPan(*canvas, e.d) == QPoint(0, 0) &&
+          canvas->selection.isEmpty());
+    checkLabels({});
+
+    e.closeTab(2);
+    QApplication::processEvents();
+    CHECK(e.bar->count() == 2 && e.active == 1);
+    CHECK(canvas->zoom == zoomB && canvasPan(*canvas, e.d) == panB &&
+          canvas->selection == selB);
+    checkLabels(selB);
+
+    // Save/load round trip does not persist view state.
+    const QString pathA = dir.filePath(QStringLiteral("tabA.sprixion"));
+    save(e.tabs[0].history.current.doc, pathA);
+    e.closeTab(0);
+    QApplication::processEvents();
+    CHECK(e.bar->count() == 1 && e.active == 0);
+    CHECK(canvas->zoom == zoomB && canvasPan(*canvas, e.d) == panB &&
+          canvas->selection == selB);
+    checkLabels(selB);
+
+    e.newTab(load(pathA), QStringLiteral("tabA"), pathA);
+    QApplication::processEvents();
+    const int fitZoomA = std::clamp(
+        std::min((canvas->width() - 64) / 32, (canvas->height() - 64) / 32), 1,
+        96);
+    CHECK(canvas->zoom == fitZoomA && canvasPan(*canvas, e.d) == QPoint(0, 0) &&
+          canvas->selection.isEmpty());
+    checkLabels({});
+
+    // Closing the last remaining tab reuses it fit and unselected.
+    e.closeTab(1);
+    QApplication::processEvents();
+    CHECK(e.bar->count() == 1 && e.active == 0);
+    canvas->scale(4, canvas->rect().center());
+    dragPan(canvas, QPoint(35, 15));
+    canvas->selection = QRect(1, 1, 5, 5);
+    e.closeTab(0);
+    QApplication::processEvents();
+    CHECK(e.bar->count() == 1 && e.active == 0);
+    CHECK(canvas->zoom == fitZoomA && canvasPan(*canvas, e.d) == QPoint(0, 0) &&
+          canvas->selection.isEmpty());
+    checkLabels({});
+
+    // 3. Guard delayed fit against user zoom, pan, selection, and tab switch.
+    e.reset(Document(32, 32), QStringLiteral("GuardZoom"));
+    e.resize(1300, 760);
+    canvas->scale(4, canvas->rect().center());
+    const int guardZoom = canvas->zoom;
+    const QPoint guardPan = canvasPan(*canvas, e.d);
+    QApplication::processEvents();
+    CHECK(canvas->zoom == guardZoom && canvasPan(*canvas, e.d) == guardPan);
+
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    e.reset(Document(32, 32), QStringLiteral("GuardPan"));
+    e.resize(1200, 700);
+    dragPan(canvas, QPoint(28, -14));
+    const int guardPanZoom = canvas->zoom;
+    const QPoint guardPanVal = canvasPan(*canvas, e.d);
+    QApplication::processEvents();
+    CHECK(canvas->zoom == guardPanZoom &&
+          canvasPan(*canvas, e.d) == guardPanVal);
+
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    e.reset(Document(32, 32), QStringLiteral("GuardSel"));
+    e.resize(1200, 700);
+    const QRect guardSel(2, 2, 6, 6);
+    const int guardSelZoom = canvas->zoom;
+    const QPoint guardSelPan = canvasPan(*canvas, e.d);
+    canvas->selection = guardSel;
+    QApplication::processEvents();
+    CHECK(canvas->selection == guardSel && canvas->zoom == guardSelZoom &&
+          canvasPan(*canvas, e.d) == guardSelPan);
+
+    // Tab switch cancels pending delayed fit for the abandoned tab.
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    e.reset(Document(32, 32), QStringLiteral("OriginTab"));
+    e.change([&] { e.s.cel().set(0, 0, red); });
+    e.saved = e.s.revision;
+    e.updateTitle();
+    QApplication::processEvents();
+    canvas->scale(3, canvas->rect().center());
+    dragPan(canvas, QPoint(22, -18));
+    canvas->selection = QRect(4, 4, 8, 8);
+    const int origZoom = canvas->zoom;
+    const QPoint origPan = canvasPan(*canvas, e.d);
+    const QRect origSel = canvas->selection;
+    e.newTab(Document(64, 64), QStringLiteral("TransientTab"));
+    CHECK(e.bar->count() == 2 && e.active == 1);
+    e.switchTo(0);
+    e.resize(1100, 680);
+    QApplication::processEvents();
+    CHECK(canvas->zoom == origZoom && canvasPan(*canvas, e.d) == origPan &&
+          canvas->selection == origSel);
+
+    // Clean back to a single 32x32 tab for resize/undo/redo clamping tests.
+    e.closeTab(1);
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    e.reset(Document(32, 32), QStringLiteral("ResizeTab"));
+    QApplication::processEvents();
+
+    auto *undoAction = menuAction(e, "Edit", "Undo");
+    auto *redoAction = menuAction(e, "Edit", "Redo");
+
+    // 4a. Resize shrink preserves valid zoom/pan and clips partial selection.
+    canvas->zoom = 10;
+    dragPan(canvas, QPoint(30, 20));
+    const QPoint validPan = canvasPan(*canvas, e.d);
+    canvas->selection = QRect(12, 10, 8, 8);
+    resizeDoc(16, 16);
+    QApplication::processEvents();
+    CHECK(e.d.w == 16 && e.d.h == 16);
+    CHECK(canvas->zoom == 10 && canvasPan(*canvas, e.d) == validPan);
+    CHECK(canvas->selection == QRect(12, 10, 4, 6));
+    checkLabels(QRect(12, 10, 4, 6));
+
+    undoAction->trigger();
+    CHECK(e.d.w == 32 && e.d.h == 32);
+    CHECK(canvas->zoom == 10 && canvasPan(*canvas, e.d) == validPan);
+    CHECK(canvas->selection == QRect(12, 10, 4, 6));
+    checkLabels(QRect(12, 10, 4, 6));
+
+    redoAction->trigger();
+    CHECK(e.d.w == 16 && e.d.h == 16);
+    CHECK(canvas->zoom == 10 && canvasPan(*canvas, e.d) == validPan);
+    CHECK(canvas->selection == QRect(12, 10, 4, 6));
+    checkLabels(QRect(12, 10, 4, 6));
+
+    // 4b. Disjoint selection cleared on shrink and stays cleared on undo.
+    undoAction->trigger();
+    canvas->selection = QRect(20, 20, 6, 6);
+    resizeDoc(16, 16);
+    CHECK(e.d.w == 16 && e.d.h == 16);
+    CHECK(canvas->zoom == 10 && canvasPan(*canvas, e.d) == validPan);
+    CHECK(canvas->selection.isEmpty());
+    checkLabels({});
+
+    undoAction->trigger();
+    CHECK(e.d.w == 32 && e.d.h == 32 && canvas->selection.isEmpty());
+
+    // 4c. Undo of a grow clips partial selection and clears disjoint selection.
+    resizeDoc(16, 16);
+    resizeDoc(32, 32); // 16 -> 32 (grow)
+    canvas->selection = QRect(12, 12, 10, 8);
+    undoAction->trigger(); // 32 -> 16
+    CHECK(e.d.w == 16 && e.d.h == 16 &&
+          canvas->selection == QRect(12, 12, 4, 4));
+    redoAction->trigger(); // 16 -> 32
+    CHECK(e.d.w == 32 && e.d.h == 32 &&
+          canvas->selection == QRect(12, 12, 4, 4));
+    canvas->selection = QRect(20, 20, 6, 6);
+    undoAction->trigger(); // 32 -> 16
+    CHECK(e.d.w == 16 && e.d.h == 16 && canvas->selection.isEmpty());
+
+    // 4d. Invalid pan (off-screen & hidden under 22px rulers) is clamped so
+    // some canvas remains visible inside the viewport.
+    redoAction->trigger(); // 16 -> 32
+    const QRect currViewport = canvas->rect().adjusted(22, 22, 0, 0);
+    // Place canvas completely off the right/bottom edge.
+    dragPan(canvas, QPoint(5000, 5000));
+    CHECK(QRect(canvas->origin(),
+                QSize(e.d.w * canvas->zoom, e.d.h * canvas->zoom))
+              .intersected(currViewport)
+              .isEmpty());
+    resizeDoc(16, 16);
+    CHECK(!QRect(canvas->origin(),
+                 QSize(e.d.w * canvas->zoom, e.d.h * canvas->zoom))
+               .intersected(currViewport)
+               .isEmpty());
+
+    // Place canvas completely under the 22px left/top rulers.
+    const QPoint targetUnderRuler(22 - e.d.w * canvas->zoom,
+                                  22 - e.d.h * canvas->zoom);
+    dragPan(canvas, targetUnderRuler - canvas->origin());
+    CHECK(QRect(canvas->origin(),
+                QSize(e.d.w * canvas->zoom, e.d.h * canvas->zoom))
+              .intersected(currViewport)
+              .isEmpty());
+    undoAction->trigger(); // 16 -> 32
+    CHECK(!QRect(canvas->origin(),
+                 QSize(e.d.w * canvas->zoom, e.d.h * canvas->zoom))
+               .intersected(currViewport)
+               .isEmpty());
+
+    // 4e. Out-of-bounds zoom is clamped to existing [1, 96] limits.
+    canvas->zoom = 0;
+    redoAction->trigger(); // 32 -> 16
+    CHECK(canvas->zoom == 1 && e.zoomLabel->text() == "100%");
+    checkCanvasVisible();
+
+    canvas->zoom = 200;
+    undoAction->trigger(); // 16 -> 32
+    CHECK(canvas->zoom == 96 && e.zoomLabel->text() == "9600%");
+    checkCanvasVisible();
+  }
+};
 } // namespace spr
 
 int main(int argc, char **argv) {
@@ -923,6 +1277,7 @@ int main(int argc, char **argv) {
     editor();
     spr::PlaybackTest::run();
     spr::LockedLayerTest::run();
+    spr::TabViewStateTest::run();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
