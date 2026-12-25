@@ -267,10 +267,12 @@ void Editor::build() {
   }
   action(sprite, tr2("Canvas size…", "Tuval boyutu…"), "Ctrl+Alt+C",
          [this] { sizeDialog(false); });
-  action(sprite, tr2("Flip layer horizontally", "Katmanı yatay çevir"), "",
-         [this] { turn(0); });
-  action(sprite, tr2("Rotate layer 180°", "Katmanı 180° döndür"), "",
-         [this] { turn(1); });
+  const QString flipLabel =
+      tr2("Flip active cel horizontally", "Etkin hücreyi yatay çevir");
+  const QString rotateLabel =
+      tr2("Rotate active cel 180°", "Etkin hücreyi 180° döndür");
+  action(sprite, flipLabel, "", [this] { turn(0); });
+  action(sprite, rotateLabel, "", [this] { turn(1); });
   action(select, tr2("Select all", "Tümünü seç"), "Ctrl+A", [this] {
     canvas->selection = QRect(0, 0, d.w, d.h);
     canvas->update();
@@ -464,10 +466,8 @@ void Editor::build() {
     rail->addWidget(b, pos / 2, pos % 2);
     return b;
   };
-  railAction(1, "flip", tr2("Flip current cel", "Hücreyi yatay çevir"),
-             [this] { turn(0); });
-  railAction(7, "rotate", tr2("Rotate 180°", "180° döndür"),
-             [this] { turn(1); });
+  railAction(1, "flip", flipLabel, [this] { turn(0); });
+  railAction(7, "rotate", rotateLabel, [this] { turn(1); });
   railAction(10, "move", tr2("Center and fit", "Ortala ve sığdır"),
              [this] { canvas->fit(); });
   railAction(12, "zoom", tr2("Zoom in", "Yakınlaştır"),
