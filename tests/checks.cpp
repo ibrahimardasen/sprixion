@@ -405,6 +405,232 @@ void canvasTools() {
   CHECK(s.cel().get(4, 10) == c.color);
 }
 
+void mirroredShapePreview() {
+  constexpr Pixel halfRed = 0x80ff0000u;
+  auto singleBlend = [&](QRgb bg) {
+    QImage dst(1, 1, QImage::Format_ARGB32);
+    dst.setPixel(0, 0, bg);
+    QImage src(1, 1, QImage::Format_ARGB32);
+    src.setPixel(0, 0, halfRed);
+    QPainter p(&dst);
+    p.drawImage(0, 0, src);
+    return dst.pixel(0, 0);
+  };
+  auto renderWidget = [](Canvas &c) {
+    QImage out(c.size(), QImage::Format_ARGB32);
+    c.render(&out);
+    return out;
+  };
+  auto capture = [&](Canvas &c, int w, int h) {
+    const QImage frame = renderWidget(c);
+    std::vector<QRgb> px(static_cast<size_t>(w) * static_cast<size_t>(h));
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const QPoint pt = c.origin() + QPoint(x * c.zoom + c.zoom / 2,
+                                              y * c.zoom + c.zoom / 2);
+        px[static_cast<size_t>(y) * static_cast<size_t>(w) +
+           static_cast<size_t>(x)] = frame.pixel(pt);
+      }
+    return px;
+  };
+  struct Case {
+    int w, h;
+    QPoint start, end;
+    QRect selection;
+    bool mirrorX, mirrorY;
+    bool expectReflectedOnly;
+  };
+  auto runCase = [&](Canvas::Tool tool, bool filled, const Case &tc) {
+    History h;
+    h.current.doc = Document(tc.w, tc.h);
+    Canvas c(h.current);
+    c.resize(360, 320);
+    c.show();
+    c.zoom = 12;
+    c.grid = false;
+    c.onion = false;
+    c.tileGrid = false;
+    c.mirrorX = tc.mirrorX;
+    c.mirrorY = tc.mirrorY;
+    c.selection = tc.selection;
+    c.tool = tool;
+    c.filled = filled;
+    c.brushSize = 1;
+    c.color = halfRed;
+    c.begin = [&] { h.checkpoint(); };
+    c.changed = [&] { c.refresh(); };
+    c.refresh();
+    auto cellCenter = [&](QPoint pt) {
+      return c.origin() +
+             QPoint(pt.x() * c.zoom + c.zoom / 2, pt.y() * c.zoom + c.zoom / 2);
+    };
+    const auto beforePx = capture(c, tc.w, tc.h);
+    QTest::mousePress(&c, Qt::LeftButton, Qt::NoModifier, cellCenter(tc.start));
+    QTest::mouseMove(&c, cellCenter(tc.end));
+    const auto previewPx = capture(c, tc.w, tc.h);
+    QTest::mouseRelease(&c, Qt::LeftButton, Qt::NoModifier, cellCenter(tc.end));
+
+    // Also measure unmirrored coverage for the reflected-only hit assertion.
+    int reflectedOnlyHits = 0;
+    std::vector<Pixel> committed(static_cast<size_t>(tc.w) *
+                                 static_cast<size_t>(tc.h));
+    if (tc.expectReflectedOnly) {
+      History plain;
+      plain.current.doc = Document(tc.w, tc.h);
+      Canvas pc(plain.current);
+      pc.resize(360, 320);
+      pc.show();
+      pc.zoom = 12;
+      pc.grid = false;
+      pc.onion = false;
+      pc.tool = tool;
+      pc.filled = filled;
+      pc.brushSize = 1;
+      pc.color = halfRed;
+      pc.selection = tc.selection;
+      pc.refresh();
+      auto pCenter = [&](QPoint pt) {
+        return pc.origin() + QPoint(pt.x() * pc.zoom + pc.zoom / 2,
+                                    pt.y() * pc.zoom + pc.zoom / 2);
+      };
+      QTest::mousePress(&pc, Qt::LeftButton, Qt::NoModifier, pCenter(tc.start));
+      QTest::mouseMove(&pc, pCenter(tc.end));
+      QTest::mouseRelease(&pc, Qt::LeftButton, Qt::NoModifier, pCenter(tc.end));
+      for (int y = 0; y < tc.h; ++y)
+        for (int x = 0; x < tc.w; ++x)
+          if (h.current.cel().get(x, y) && !plain.current.cel().get(x, y))
+            ++reflectedOnlyHits;
+      CHECK(reflectedOnlyHits > 0);
+    }
+
+    int changed = 0;
+    for (int y = 0; y < tc.h; ++y) {
+      for (int x = 0; x < tc.w; ++x) {
+        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(tc.w) +
+                           static_cast<size_t>(x);
+        const Pixel px = h.current.cel().get(x, y);
+        committed[idx] = px;
+        const bool previewCovered = previewPx[idx] != beforePx[idx];
+        CHECK(previewCovered == (px != 0));
+        if (!tc.selection.isEmpty() && !tc.selection.contains(x, y))
+          CHECK(!px && !previewCovered);
+        if (px) {
+          ++changed;
+          CHECK(px == halfRed);
+          if (tc.mirrorX || tc.mirrorY || !filled)
+            CHECK(previewPx[idx] == singleBlend(beforePx[idx]));
+        }
+      }
+    }
+    CHECK(changed > 0);
+    CHECK(h.go(false));
+    c.refresh();
+    for (int y = 0; y < tc.h; ++y)
+      for (int x = 0; x < tc.w; ++x)
+        CHECK(h.current.cel().get(x, y) == 0);
+    CHECK(h.go(true));
+    c.refresh();
+    for (int y = 0; y < tc.h; ++y)
+      for (int x = 0; x < tc.w; ++x)
+        CHECK(h.current.cel().get(x, y) ==
+              committed[static_cast<size_t>(y) * static_cast<size_t>(tc.w) +
+                        static_cast<size_t>(x)]);
+  };
+
+  for (auto tool : {Canvas::Line, Canvas::Rect, Canvas::Ellipse}) {
+    for (bool filled : {false, true}) {
+      if (tool == Canvas::Line && filled)
+        continue;
+      for (bool mx : {false, true}) {
+        for (bool my : {false, true}) {
+          // Odd canvas (11x9, center 5,4): drag crossing center so reflected
+          // points overlap on center and across both axes.
+          runCase(tool, filled, {11, 9, {2, 2}, {8, 6}, {}, mx, my, false});
+          // Even canvas (10x12, seam 4|5, 5|6): drag crossing center seam.
+          runCase(tool, filled, {10, 12, {2, 3}, {7, 8}, {}, mx, my, false});
+          // Asymmetric selection with reflected-only hits when mirroring.
+          if (mx && !my)
+            runCase(
+                tool, filled,
+                {11, 9, {3, 1}, {9, 7}, QRect(0, 0, 5, 9), true, false, true});
+          else if (!mx && my)
+            runCase(tool, filled,
+                    {10,
+                     12,
+                     {1, 3},
+                     {8, 10},
+                     QRect(0, 0, 10, 6),
+                     false,
+                     true,
+                     true});
+          else if (mx && my)
+            runCase(
+                tool, filled,
+                {10, 12, {2, 2}, {9, 11}, QRect(0, 0, 5, 6), true, true, true});
+          else
+            runCase(tool, filled,
+                    {10,
+                     12,
+                     {2, 2},
+                     {9, 11},
+                     QRect(0, 0, 5, 6),
+                     false,
+                     false,
+                     false});
+        }
+      }
+      // Odd single-point center hit with both mirrors enabled.
+      runCase(tool, filled, {11, 9, {5, 4}, {5, 4}, {}, true, true, false});
+    }
+  }
+
+  // Sparse distant mirrors on a larger canvas (all 4 corners visible).
+  {
+    constexpr int w = 128, h = 128;
+    History hist;
+    hist.current.doc = Document(w, h);
+    Canvas c(hist.current);
+    c.resize(320, 320);
+    c.show();
+    c.zoom = 2;
+    c.grid = false;
+    c.onion = false;
+    c.tileGrid = false;
+    c.mirrorX = true;
+    c.mirrorY = true;
+    c.tool = Canvas::Rect;
+    c.filled = false;
+    c.brushSize = 1;
+    c.color = halfRed;
+    c.begin = [&] { hist.checkpoint(); };
+    c.changed = [&] { c.refresh(); };
+    c.refresh();
+    auto cellCenter = [&](QPoint pt) {
+      return c.origin() +
+             QPoint(pt.x() * c.zoom + c.zoom / 2, pt.y() * c.zoom + c.zoom / 2);
+    };
+    const auto beforePx = capture(c, w, h);
+    QTest::mousePress(&c, Qt::LeftButton, Qt::NoModifier, cellCenter({2, 3}));
+    QTest::mouseMove(&c, cellCenter({6, 7}));
+    const auto previewPx = capture(c, w, h);
+    QTest::mouseRelease(&c, Qt::LeftButton, Qt::NoModifier, cellCenter({6, 7}));
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(w) +
+                           static_cast<size_t>(x);
+        const Pixel px = hist.current.cel().get(x, y);
+        CHECK((previewPx[idx] != beforePx[idx]) == (px != 0));
+        if (px)
+          CHECK(previewPx[idx] == singleBlend(beforePx[idx]));
+      }
+    CHECK(hist.go(false));
+    c.refresh();
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        CHECK(hist.current.cel().get(x, y) == 0);
+  }
+}
+
 void editor() {
   Editor e;
   e.resize(1508, 824);
@@ -1518,6 +1744,7 @@ int main(int argc, char **argv) {
     shippedExamples();
     unchangedStrokes();
     canvasTools();
+    mirroredShapePreview();
     editor();
     spr::PlaybackTest::run();
     spr::LockedLayerTest::run();

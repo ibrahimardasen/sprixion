@@ -1,6 +1,7 @@
 #pragma once
 #include "files.h"
 #include <QtWidgets>
+#include <array>
 namespace spr {
 class Canvas : public QWidget {
 public:
@@ -63,6 +64,7 @@ private:
   void put(Point, bool restore = false);
   void makeShape(Point);
   void bucket(Point);
+  int mirroredPoints(Point, std::array<Point, 4> &) const;
   Point pixel(QPoint pos) const;
   bool inside(Point) const;
   bool allowed(Point) const;
