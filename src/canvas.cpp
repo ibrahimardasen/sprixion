@@ -191,11 +191,70 @@ void Canvas::paintEvent(QPaintEvent *) {
   p.setOpacity(1);
   p.drawImage(dest, image, src);
   if (!shape.isNull()) {
-    QRect part = shapeBounds.intersected(src);
-    if (!selection.isEmpty())
-      part = part.intersected(selection);
-    if (!part.isEmpty())
-      p.drawImage(screen(part), shape, part.translated(-shapeBounds.topLeft()));
+    if (!mirrorX && !mirrorY) {
+      QRect part = shapeBounds.intersected(src);
+      if (!selection.isEmpty())
+        part = part.intersected(selection);
+      if (!part.isEmpty())
+        p.drawImage(screen(part), shape,
+                    part.translated(-shapeBounds.topLeft()));
+    } else {
+      auto axisSpans = [](int lo, int hi, int size, bool mirrored,
+                          std::array<std::pair<int, int>, 2> &spans) {
+        if (!mirrored) {
+          spans[0] = {lo, hi};
+          return 1;
+        }
+        const int mlo = size - 1 - hi;
+        const int mhi = size - 1 - lo;
+        if (lo <= mhi && mlo <= hi) {
+          spans[0] = {std::min(lo, mlo), std::max(hi, mhi)};
+          return 1;
+        }
+        spans[0] = {lo, hi};
+        spans[1] = {mlo, mhi};
+        return 2;
+      };
+      std::array<std::pair<int, int>, 2> xs, ys;
+      const int nx = axisSpans(shapeBounds.left(), shapeBounds.right(), s.doc.w,
+                               mirrorX, xs);
+      const int ny = axisSpans(shapeBounds.top(), shapeBounds.bottom(), s.doc.h,
+                               mirrorY, ys);
+      const int sx0 = shapeBounds.left();
+      const int sy0 = shapeBounds.top();
+      for (int iy = 0; iy < ny; ++iy) {
+        for (int ix = 0; ix < nx; ++ix) {
+          QRect part = QRect(QPoint(xs[ix].first, ys[iy].first),
+                             QPoint(xs[ix].second, ys[iy].second))
+                           .intersected(src);
+          if (!selection.isEmpty())
+            part = part.intersected(selection);
+          if (part.isEmpty())
+            continue;
+          QImage preview(part.size(), QImage::Format_ARGB32);
+          preview.fill(0);
+          for (int y = part.top(); y <= part.bottom(); ++y) {
+            auto *dst =
+                reinterpret_cast<QRgb *>(preview.scanLine(y - part.top()));
+            for (int x = part.left(); x <= part.right(); ++x) {
+              std::array<Point, 4> pts;
+              const int count = mirroredPoints({x, y}, pts);
+              for (int k = 0; k < count; ++k) {
+                if (!shapeBounds.contains(pts[k].x, pts[k].y))
+                  continue;
+                const auto *line = reinterpret_cast<const QRgb *>(
+                    shape.constScanLine(pts[k].y - sy0));
+                if (qAlpha(line[pts[k].x - sx0])) {
+                  dst[x - part.left()] = color;
+                  break;
+                }
+              }
+            }
+          }
+          p.drawImage(screen(part), preview);
+        }
+      }
+    }
   }
   auto lines = [&](int step, QColor ink) {
     p.setPen(QPen(ink, 0));
@@ -232,6 +291,19 @@ void Canvas::paintEvent(QPaintEvent *) {
     p.drawRect(r);
   }
 }
+int Canvas::mirroredPoints(Point p, std::array<Point, 4> &out) const {
+  int count = 0;
+  const int mx = s.doc.w - 1 - p.x;
+  const int my = s.doc.h - 1 - p.y;
+  out[count++] = p;
+  if (mirrorX && mx != p.x)
+    out[count++] = {mx, p.y};
+  if (mirrorY && my != p.y)
+    out[count++] = {p.x, my};
+  if (mirrorX && mirrorY && mx != p.x && my != p.y)
+    out[count++] = {mx, my};
+  return count;
+}
 void Canvas::put(Point a, bool restore) {
   auto paint = [&](Point q) {
     if (!allowed(q))
@@ -254,13 +326,10 @@ void Canvas::put(Point a, bool restore) {
       int x = a.x + i - n / 2, y = a.y + j - n / 2;
       if (tool == Pen && dither && ((x + y) & 1) != (dither - 1))
         continue;
-      paint({x, y});
-      if (mirrorX)
-        paint({s.doc.w - 1 - x, y});
-      if (mirrorY)
-        paint({x, s.doc.h - 1 - y});
-      if (mirrorX && mirrorY)
-        paint({s.doc.w - 1 - x, s.doc.h - 1 - y});
+      std::array<Point, 4> pts;
+      const int count = mirroredPoints({x, y}, pts);
+      for (int k = 0; k < count; ++k)
+        paint(pts[k]);
     }
 }
 static QRect dragBounds(QPoint a, QPoint b) {
