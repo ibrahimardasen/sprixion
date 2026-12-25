@@ -748,10 +748,10 @@ struct LockedLayerTest {
     assertUnchanged(snapshot, rev, 1, 0, hadUndo, hadRedo);
 
     // 2. Transforms via Sprite menu and tool rail buttons.
-    auto *menuFlip = menuAction(e, "Sprite", "Flip layer horizontally");
-    auto *menuRotate = menuAction(e, "Sprite", "Rotate layer 180°");
-    auto *railFlip = toolButton(e, "Flip current cel");
-    auto *railRotate = toolButton(e, "Rotate 180°");
+    auto *menuFlip = menuAction(e, "Sprite", "Flip active cel horizontally");
+    auto *menuRotate = menuAction(e, "Sprite", "Rotate active cel 180°");
+    auto *railFlip = toolButton(e, "Flip active cel horizontally");
+    auto *railRotate = toolButton(e, "Rotate active cel 180°");
     CHECK(menuFlip->isEnabled() && menuRotate->isEnabled() &&
           railFlip->isEnabled() && railRotate->isEnabled());
     const std::function<void()> transforms[] = {
@@ -816,14 +816,14 @@ struct LockedLayerTest {
     CHECK(!e.d.layers[1].locked);
 
     // Flip via menu + undo.
-    menuAction(e, "Sprite", "Flip layer horizontally")->trigger();
+    menuAction(e, "Sprite", "Flip active cel horizontally")->trigger();
     CHECK(e.s.cel().get(6, 2) == blue && e.s.cel().get(1, 2) == 0);
     CHECK(e.history.go(false));
     e.refresh();
     CHECK(e.s.cel().get(1, 2) == blue && e.s.cel().get(6, 2) == 0);
 
     // Rotate via rail + undo.
-    QTest::mouseClick(toolButton(e, "Rotate 180°"), Qt::LeftButton);
+    QTest::mouseClick(toolButton(e, "Rotate active cel 180°"), Qt::LeftButton);
     CHECK(e.s.cel().get(6, 5) == blue && e.s.cel().get(1, 2) == 0);
     CHECK(e.history.go(false));
     e.refresh();
@@ -898,6 +898,100 @@ struct LockedLayerTest {
     CHECK(e.history.go(false));
     e.refresh();
     CHECK(e.d.layers[0].locked);
+  }
+  static void celTransforms() {
+    Editor e;
+    e.resize(1508, 824);
+    e.show();
+    e.activateWindow();
+    QApplication::processEvents();
+
+    auto checkLabels = [&](const QString &flip, const QString &rotate) {
+      auto *menuFlip = menuAction(e, "Sprite", flip);
+      auto *menuRotate = menuAction(e, "Sprite", rotate);
+      auto *railFlip = toolButton(e, flip);
+      auto *railRotate = toolButton(e, rotate);
+      CHECK(menuFlip->text() == flip && railFlip->accessibleName() == flip &&
+            railFlip->toolTip() == flip);
+      CHECK(menuRotate->text() == rotate &&
+            railRotate->accessibleName() == rotate &&
+            railRotate->toolTip() == rotate);
+    };
+
+    CHECK(!turkish());
+    checkLabels(QStringLiteral("Flip active cel horizontally"),
+                QStringLiteral("Rotate active cel 180°"));
+    auto *trLang = e.findChild<QAction *>("langTR");
+    CHECK(trLang);
+    trLang->trigger();
+    QApplication::processEvents();
+    CHECK(turkish());
+    checkLabels(QStringLiteral("Etkin hücreyi yatay çevir"),
+                QStringLiteral("Etkin hücreyi 180° döndür"));
+    auto *enLang = e.findChild<QAction *>("langEN");
+    CHECK(enLang);
+    enLang->trigger();
+    QApplication::processEvents();
+    CHECK(!turkish());
+
+    // Asymmetric 2-layer, 2-frame doc: transforms affect only the active cel.
+    Document doc(8, 8);
+    doc.layers[0].name = "Base";
+    doc.frames[0].cells[0].set(0, 1, red);
+    doc.addLayer();
+    doc.layers[1].name = "Top";
+    doc.frames[0].cells[1].set(1, 2, blue);
+    doc.addFrame(0, false);
+    doc.frames[1].cells[0].set(2, 3, 0xff00ff00u);
+    doc.frames[1].cells[1].set(3, 1, 0xffffff00u);
+    e.reset(doc, QStringLiteral("CelTransform.sprixion"));
+    e.s.layer = 1;
+    e.s.frame = 0;
+    e.refresh();
+    QApplication::processEvents();
+
+    const Document before = e.d;
+    auto checkOtherCelsUnchanged = [&] {
+      for (size_t f = 0; f < before.frames.size(); ++f) {
+        for (size_t l = 0; l < before.layers.size(); ++l) {
+          if (f == 0 && l == 1)
+            continue;
+          for (int y = 0; y < before.h; ++y)
+            for (int x = 0; x < before.w; ++x)
+              CHECK(e.d.frames[f].cells[l].get(x, y) ==
+                    before.frames[f].cells[l].get(x, y));
+        }
+      }
+    };
+
+    const QString flipLabel = QStringLiteral("Flip active cel horizontally");
+    const QString rotateLabel = QStringLiteral("Rotate active cel 180°");
+    auto *menuFlip = menuAction(e, "Sprite", flipLabel);
+    auto *menuRotate = menuAction(e, "Sprite", rotateLabel);
+    auto *railFlip = toolButton(e, flipLabel);
+    auto *railRotate = toolButton(e, rotateLabel);
+
+    const struct {
+      std::function<void()> trigger;
+      int dstX;
+      int dstY;
+    } cases[] = {
+        {[&] { menuFlip->trigger(); }, 6, 2},
+        {[&] { QTest::mouseClick(railFlip, Qt::LeftButton); }, 6, 2},
+        {[&] { menuRotate->trigger(); }, 6, 5},
+        {[&] { QTest::mouseClick(railRotate, Qt::LeftButton); }, 6, 5},
+    };
+    for (const auto &c : cases) {
+      c.trigger();
+      for (int y = 0; y < before.h; ++y)
+        for (int x = 0; x < before.w; ++x)
+          CHECK(e.s.cel().get(x, y) == (x == c.dstX && y == c.dstY ? blue : 0));
+      checkOtherCelsUnchanged();
+      CHECK(e.history.go(false));
+      e.refresh();
+      compareDocs(before, e.d);
+      CHECK(!e.history.can(false));
+    }
   }
 };
 
@@ -1427,6 +1521,7 @@ int main(int argc, char **argv) {
     editor();
     spr::PlaybackTest::run();
     spr::LockedLayerTest::run();
+    spr::LockedLayerTest::celTransforms();
     spr::TabViewStateTest::run();
     spr::PreviewPositionTest::run();
   } catch (const std::exception &e) {
