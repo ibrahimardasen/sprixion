@@ -179,6 +179,7 @@ void Editor::build() {
     canvas->removeEventFilter(this);
     preview->removeEventFilter(this);
     delete preview;
+    draggingPreview = false;
     canvas->setParent(nullptr);
     delete takeCentralWidget();
     delete menuBar();
@@ -413,6 +414,7 @@ void Editor::build() {
   preview->installEventFilter(this);
   canvas->installEventFilter(this);
   preview->show();
+  placePreview();
   tools = new QWidget;
   tools->setFixedWidth(82);
   body->addWidget(tools);
@@ -690,6 +692,17 @@ void Editor::build() {
   };
   choose(canvas->color);
 }
+void Editor::placePreview() {
+  if (!canvas || !preview)
+    return;
+  const int maxX = std::max(0, canvas->width() - preview->width());
+  const int maxY = std::max(0, canvas->height() - preview->height());
+  const QPoint target =
+      previewMoved ? previewPos
+                   : QPoint(std::max(20, maxX - 23), std::max(20, maxY - 15));
+  preview->move(std::clamp(target.x(), 0, maxX),
+                std::clamp(target.y(), 0, maxY));
+}
 bool Editor::eventFilter(QObject *obj, QEvent *e) {
   if (obj == preview) {
     if (e->type() == QEvent::MouseButtonPress) {
@@ -705,11 +718,16 @@ bool Editor::eventFilter(QObject *obj, QEvent *e) {
           canvas->mapFromGlobal(
               static_cast<QMouseEvent *>(e)->globalPosition().toPoint()) -
           previewOffset;
-      preview->move(
+      const QPoint clamped(
           std::clamp(pos.x(), 0,
                      std::max(0, canvas->width() - preview->width())),
           std::clamp(pos.y(), 0,
                      std::max(0, canvas->height() - preview->height())));
+      if (clamped != preview->pos()) {
+        previewPos = clamped;
+        previewMoved = true;
+        preview->move(clamped);
+      }
       return true;
     }
     if (e->type() == QEvent::MouseButtonRelease || e->type() == QEvent::Hide)
@@ -720,8 +738,7 @@ bool Editor::eventFilter(QObject *obj, QEvent *e) {
     previewToggle->setChecked(e->type() == QEvent::Show);
   if ((obj == canvas || obj == preview) && e->type() == QEvent::Resize &&
       preview)
-    preview->move(std::max(20, canvas->width() - preview->width() - 23),
-                  std::max(20, canvas->height() - preview->height() - 15));
+    placePreview();
   return QMainWindow::eventFilter(obj, e);
 }
 void Editor::choose(Pixel c) {

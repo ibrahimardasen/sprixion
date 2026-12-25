@@ -13,6 +13,7 @@ class Editor : public QMainWindow, private Project {
   friend struct PlaybackTest;
   friend struct LockedLayerTest;
   friend struct TabViewStateTest;
+  friend struct PreviewPositionTest;
   State &s = history.current;
   Document &d = s.doc;
   std::vector<Project> tabs{1};
@@ -32,9 +33,10 @@ class Editor : public QMainWindow, private Project {
   qint64 playbackDeadline = 0;
   uint64_t viewToken = 0;
   bool updating = false, loop = true;
-  bool draggingPreview = false;
-  QPoint previewOffset;
+  bool draggingPreview = false, previewMoved = false;
+  QPoint previewOffset, previewPos;
   void build();
+  void placePreview();
   void updateTitle();
   void notifyError(const std::exception &);
   void refresh();

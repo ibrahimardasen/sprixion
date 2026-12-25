@@ -1254,6 +1254,156 @@ struct TabViewStateTest {
     checkCanvasVisible();
   }
 };
+
+struct PreviewPositionTest {
+  static QPoint defaultAnchor(const Canvas *canvas, const PreviewPanel *p) {
+    const int maxX = std::max(0, canvas->width() - p->width());
+    const int maxY = std::max(0, canvas->height() - p->height());
+    return {std::clamp(std::max(20, maxX - 23), 0, maxX),
+            std::clamp(std::max(20, maxY - 15), 0, maxY)};
+  }
+  static QPoint clampPos(QPoint target, const Canvas *canvas,
+                         const PreviewPanel *p) {
+    const int maxX = std::max(0, canvas->width() - p->width());
+    const int maxY = std::max(0, canvas->height() - p->height());
+    return {std::clamp(target.x(), 0, maxX), std::clamp(target.y(), 0, maxY)};
+  }
+  static void dragPreview(PreviewPanel *p, QPoint delta) {
+    const QPoint start(20, 10);
+    QTest::mousePress(p, Qt::LeftButton, Qt::NoModifier, start);
+    QTest::mouseMove(p, start + delta);
+    QTest::mouseRelease(p, Qt::LeftButton, Qt::NoModifier, start + delta);
+  }
+  static QAction *actionByName(Editor &e, const QString &name) {
+    auto *a = e.findChild<QAction *>(name);
+    if (!a)
+      throw std::runtime_error("Missing action " + name.toStdString());
+    return a;
+  }
+  static void run() {
+    const QStringList keysBefore = appSettings().allKeys();
+    Editor e;
+    e.resize(1508, 824);
+    e.show();
+    e.activateWindow();
+    QApplication::processEvents();
+
+    auto *canvas = e.canvas;
+    CHECK(e.preview && e.preview->isVisible());
+    CHECK(e.preview->pos() == defaultAnchor(canvas, e.preview));
+
+    // Pre-drag resize keeps the default bottom-right anchor.
+    e.resize(1200, 700);
+    QApplication::processEvents();
+    CHECK(e.preview->pos() == defaultAnchor(canvas, e.preview));
+
+    // Pre-drag safe bounds when canvas is barely wider/taller than preview,
+    // at Canvas minimum size, and when preview is oversized in both axes.
+    canvas->resize(e.preview->width() + 11, e.preview->height() + 10);
+    CHECK(e.preview->pos() == QPoint(11, 10));
+    const QSize savedMin = canvas->minimumSize();
+    canvas->resize(160, 120);
+    CHECK(e.preview->pos() == QPoint(6, 0));
+    canvas->setMinimumSize(0, 0);
+    canvas->resize(100, 80);
+    CHECK(e.preview->pos() == QPoint(0, 0));
+    canvas->setMinimumSize(savedMin);
+
+    // Restoring size returns to default anchor.
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    CHECK(e.preview->pos() == defaultAnchor(canvas, e.preview));
+
+    // Clicking the header without moving (or zero-delta move) does not pin.
+    QTest::mousePress(e.preview, Qt::LeftButton, Qt::NoModifier,
+                      QPoint(20, 10));
+    QTest::mouseMove(e.preview, QPoint(20, 10));
+    QTest::mouseRelease(e.preview, Qt::LeftButton, Qt::NoModifier,
+                        QPoint(20, 10));
+    e.resize(1250, 720);
+    QApplication::processEvents();
+    CHECK(e.preview->pos() == defaultAnchor(canvas, e.preview));
+
+    // Pre-drag EN/TR rebuild preserves default anchor.
+    actionByName(e, "langTR")->trigger();
+    QApplication::processEvents();
+    CHECK(turkish());
+    CHECK(e.preview->pos() == defaultAnchor(canvas, e.preview));
+    actionByName(e, "langEN")->trigger();
+    QApplication::processEvents();
+    CHECK(!turkish());
+    CHECK(e.preview->pos() == defaultAnchor(canvas, e.preview));
+
+    // Drag to a custom position distinct from default anchor.
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    const QPoint defaultBefore = defaultAnchor(canvas, e.preview);
+    const QPoint preferred = defaultBefore - QPoint(140, 80);
+    dragPreview(e.preview, preferred - e.preview->pos());
+    CHECK(e.preview->pos() == preferred);
+    CHECK(e.preview->pos() != defaultBefore);
+
+    // Roomy resize preserves preferred top-left position.
+    e.resize(1600, 900);
+    QApplication::processEvents();
+    CHECK(e.preview->pos() == preferred);
+
+    // Window shrink clamps within canvas bounds.
+    e.resize(900, 560);
+    QApplication::processEvents();
+    const QPoint clampedSmall = clampPos(preferred, canvas, e.preview);
+    CHECK(clampedSmall != preferred);
+    CHECK(e.preview->pos() == clampedSmall);
+    CHECK(canvas->rect().contains(e.preview->geometry()));
+
+    // Tiny/oversized viewport clamps preview to top-left without losing
+    // preferred position.
+    canvas->setMinimumSize(0, 0);
+    canvas->resize(100, 80);
+    CHECK(e.preview->pos() == QPoint(0, 0));
+    canvas->resize(100, preferred.y() + e.preview->height() + 40);
+    CHECK(e.preview->pos() == QPoint(0, preferred.y()));
+    canvas->resize(preferred.x() + e.preview->width() + 40, 80);
+    CHECK(e.preview->pos() == QPoint(preferred.x(), 0));
+    canvas->setMinimumSize(savedMin);
+
+    // Grow back to roomy size restores preferred top-left position.
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    CHECK(e.preview->pos() == preferred);
+
+    // EN/TR rebuild preserves preferred position and resize clamping.
+    actionByName(e, "langTR")->trigger();
+    QApplication::processEvents();
+    CHECK(turkish());
+    CHECK(e.preview->pos() == preferred);
+    e.resize(900, 560);
+    QApplication::processEvents();
+    CHECK(e.preview->pos() == clampPos(preferred, canvas, e.preview));
+    e.resize(1508, 824);
+    QApplication::processEvents();
+    CHECK(e.preview->pos() == preferred);
+
+    actionByName(e, "langEN")->trigger();
+    QApplication::processEvents();
+    CHECK(!turkish());
+    CHECK(e.preview->pos() == preferred);
+
+    // Session-only: no new persisted settings key and a fresh Editor uses the
+    // default anchor.
+    QStringList keysAfter = appSettings().allKeys();
+    keysAfter.removeAll("language");
+    QStringList expectedKeys = keysBefore;
+    expectedKeys.removeAll("language");
+    CHECK(keysAfter == expectedKeys);
+
+    Editor fresh;
+    fresh.resize(1508, 824);
+    fresh.show();
+    QApplication::processEvents();
+    CHECK(fresh.preview->pos() == defaultAnchor(fresh.canvas, fresh.preview));
+  }
+};
 } // namespace spr
 
 int main(int argc, char **argv) {
@@ -1278,6 +1428,7 @@ int main(int argc, char **argv) {
     spr::PlaybackTest::run();
     spr::LockedLayerTest::run();
     spr::TabViewStateTest::run();
+    spr::PreviewPositionTest::run();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
