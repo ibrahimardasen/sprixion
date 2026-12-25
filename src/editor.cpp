@@ -502,11 +502,12 @@ void Editor::build() {
     });
   };
   auto removeLayer = [this] {
-    if (d.layers.size() > 1)
-      change([&] {
-        d.removeLayer(s.layer);
-        s.layer = std::max(0, s.layer - 1);
-      });
+    if (rejectLocked() || d.layers.size() <= 1)
+      return;
+    change([&] {
+      d.removeLayer(s.layer);
+      s.layer = std::max(0, s.layer - 1);
+    });
   };
   auto layerControl = [&](QString art, QString tip, std::function<void()> fn) {
     button(tr, art, tip, fn);
@@ -799,8 +800,14 @@ void Editor::change(std::function<void()> fn) {
   fn();
   refresh();
 }
+bool Editor::rejectLocked() {
+  if (!d.layers[s.layer].locked)
+    return false;
+  status->setText(tr2("Locked layer", "Katman kilitli"));
+  return true;
+}
 void Editor::turn(int reverse) {
-  if (d.layers[s.layer].locked)
+  if (rejectLocked())
     return;
   change([&] {
     auto source = s.cel();
@@ -810,7 +817,7 @@ void Editor::turn(int reverse) {
   });
 }
 void Editor::clearSelection() {
-  if (canvas->selection.isEmpty() || d.layers[s.layer].locked)
+  if (canvas->selection.isEmpty() || rejectLocked())
     return;
   auto r = canvas->selection.intersected({0, 0, d.w, d.h});
   change([&] {

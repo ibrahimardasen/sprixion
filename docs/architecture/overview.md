@@ -21,6 +21,8 @@ The pen and eraser use [core stroke interpolation](../../src/document.cpp). The 
 
 The canvas calls `begin` before painting and `changed` after the gesture. [Editor](../../src/editor.cpp) wires these to a history checkpoint and a refresh of the title, timeline and preview. Editor commands using `change()` stop playback, checkpoint, mutate and refresh. Keep a single gesture within one undo step.
 
+Editing controls stay enabled when the active layer is locked. Shared handlers reject layer deletion, horizontal flip, 180° rotation, non-empty selection clearing and canvas drawing before stopping playback, checkpointing history or mutating the document, showing `Locked layer` (`Katman kilitli`) in the status bar. Layer deletion checks the lock before the last-layer rule so a locked last layer still reports locked status and remains intact. Selection, color picking, panning, visibility, opacity, renaming, duplicating, reordering and unlocking remain available.
+
 ## Rendering and playback
 
 `Document::composite` blends visible layers bottom to top using integer source-over arithmetic, scaling source alpha by layer opacity. [render()](../../src/files.cpp) evaluates every pixel into an ARGB32 image for the canvas, [preview](../../src/panels.cpp) and flattened exports. Brush marks recomposite affected pixels in the canvas image. Onion skins, grids and selection outlines are view overlays and stay out of exports.

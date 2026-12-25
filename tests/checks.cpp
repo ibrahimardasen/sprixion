@@ -648,6 +648,257 @@ struct PlaybackTest {
     CHECK(!e.canvas->playing && !e.timer.isActive());
   }
 };
+
+struct LockedLayerTest {
+  static void compareDocs(const Document &a, const Document &b) {
+    compare(a, b);
+    CHECK(a.next == b.next);
+  }
+  static QAction *menuAction(Editor &e, const QString &menuTitle,
+                             const QString &actionText) {
+    for (auto *m : e.menuBar()->findChildren<QMenu *>(
+             QString(), Qt::FindDirectChildrenOnly)) {
+      if (m->title().remove('&') == menuTitle) {
+        for (auto *a : m->actions())
+          if (a->text() == actionText)
+            return a;
+      }
+    }
+    throw std::runtime_error("Missing menu action " + menuTitle.toStdString() +
+                             " -> " + actionText.toStdString());
+  }
+  static QPushButton *toolButton(Editor &e, const QString &name) {
+    for (auto *b : e.findChildren<QPushButton *>())
+      if (b->accessibleName() == name)
+        return b;
+    throw std::runtime_error("Missing button " + name.toStdString());
+  }
+  static void run() {
+    Editor e;
+    e.resize(1508, 824);
+    e.show();
+    e.activateWindow();
+    QApplication::processEvents();
+
+    // Build a 2-layer document with distinct asymmetric pixels so flips and
+    // rotations visibly change the active layer.
+    Document doc(8, 8);
+    doc.layers[0].name = "Base";
+    doc.frames[0].cells[0].set(0, 0, red);
+    doc.addLayer();
+    doc.layers[1].name = "Top";
+    doc.frames[0].cells[1].set(1, 2, blue);
+    e.reset(doc, QStringLiteral("Locked.sprixion"));
+    e.s.layer = 1;
+    e.refresh();
+    QApplication::processEvents();
+
+    // Lock the active layer via the timeline toggle first, then seed both undo
+    // and redo availability while locked so blocked actions must preserve both
+    // stacks, the revision, and the clean/dirty flag.
+    e.frames->toggleLock(1);
+    CHECK(e.d.layers[1].locked);
+    e.change([&] { e.s.cel().set(2, 2, 0xff00ff00u); });
+    e.change([&] { e.s.cel().set(3, 2, 0xffffff00u); });
+    CHECK(e.history.go(false));
+    e.refresh();
+    CHECK(e.d.layers[1].locked);
+    e.saved = e.s.revision;
+    e.updateTitle();
+    e.canvas->selection = QRect(1, 2, 2, 1);
+    e.canvas->update();
+    const QString cleanTitle = e.windowTitle();
+
+    auto assertUnchanged = [&](const Document &expectedDoc,
+                               uint64_t expectedRev, int expectedLayer,
+                               int expectedFrame, bool expectedUndo,
+                               bool expectedRedo) {
+      compareDocs(expectedDoc, e.d);
+      CHECK(e.s.revision == expectedRev);
+      CHECK(e.saved == expectedRev);
+      CHECK(e.s.layer == expectedLayer);
+      CHECK(e.s.frame == expectedFrame);
+      CHECK(e.history.can(false) == expectedUndo);
+      CHECK(e.history.can(true) == expectedRedo);
+      CHECK(e.windowTitle() == cleanTitle);
+    };
+    auto assertLockedFeedback = [&] {
+      CHECK(e.status->text() == tr2("Locked layer", "Katman kilitli"));
+    };
+    auto clearStatus = [&] { e.status->setText(QStringLiteral("ready")); };
+
+    const Document snapshot = e.d;
+    const uint64_t rev = e.s.revision;
+    const bool hadUndo = e.history.can(false);
+    const bool hadRedo = e.history.can(true);
+    CHECK(e.d.layers[1].locked && hadUndo && hadRedo);
+
+    // 1. Delete layer via Layer menu and timeline toolbar button.
+    auto *menuDelete = menuAction(e, "Layer", "Delete layer");
+    auto *barDelete = toolButton(e, "Delete layer");
+    CHECK(menuDelete->isEnabled() && barDelete->isEnabled());
+    clearStatus();
+    menuDelete->trigger();
+    assertLockedFeedback();
+    assertUnchanged(snapshot, rev, 1, 0, hadUndo, hadRedo);
+
+    clearStatus();
+    QTest::mouseClick(barDelete, Qt::LeftButton);
+    assertLockedFeedback();
+    assertUnchanged(snapshot, rev, 1, 0, hadUndo, hadRedo);
+
+    // 2. Transforms via Sprite menu and tool rail buttons.
+    auto *menuFlip = menuAction(e, "Sprite", "Flip layer horizontally");
+    auto *menuRotate = menuAction(e, "Sprite", "Rotate layer 180°");
+    auto *railFlip = toolButton(e, "Flip current cel");
+    auto *railRotate = toolButton(e, "Rotate 180°");
+    CHECK(menuFlip->isEnabled() && menuRotate->isEnabled() &&
+          railFlip->isEnabled() && railRotate->isEnabled());
+    const std::function<void()> transforms[] = {
+        [&] { menuFlip->trigger(); }, [&] { menuRotate->trigger(); },
+        [&] { QTest::mouseClick(railFlip, Qt::LeftButton); },
+        [&] { QTest::mouseClick(railRotate, Qt::LeftButton); }};
+    for (const auto &trigger : transforms) {
+      clearStatus();
+      trigger();
+      assertLockedFeedback();
+      assertUnchanged(snapshot, rev, 1, 0, hadUndo, hadRedo);
+    }
+
+    // 3. Clear selection via Select menu.
+    auto *menuClear = menuAction(e, "Select", "Clear selection");
+    CHECK(menuClear->isEnabled());
+    clearStatus();
+    menuClear->trigger();
+    assertLockedFeedback();
+    assertUnchanged(snapshot, rev, 1, 0, hadUndo, hadRedo);
+
+    // 4. Drawing tools on canvas when locked.
+    auto pixelPos = [&](int x, int y) {
+      return e.canvas->origin() +
+             QPoint(x * e.canvas->zoom + e.canvas->zoom / 2,
+                    y * e.canvas->zoom + e.canvas->zoom / 2);
+    };
+    e.canvas->selection = {};
+    e.canvas->fit();
+    QApplication::processEvents();
+    for (auto tool : {Canvas::Pen, Canvas::Erase, Canvas::Bucket, Canvas::Line,
+                      Canvas::Rect, Canvas::Ellipse}) {
+      e.canvas->tool = tool;
+      clearStatus();
+      QTest::mousePress(e.canvas, Qt::LeftButton, Qt::NoModifier,
+                        pixelPos(1, 2));
+      QTest::mouseMove(e.canvas, pixelPos(4, 5));
+      QTest::mouseRelease(e.canvas, Qt::LeftButton, Qt::NoModifier,
+                          pixelPos(4, 5));
+      assertLockedFeedback();
+      assertUnchanged(snapshot, rev, 1, 0, hadUndo, hadRedo);
+    }
+
+    // Verify Turkish status feedback as well.
+    e.canvas->selection = QRect(1, 2, 1, 1);
+    auto *trLang = e.findChild<QAction *>("langTR");
+    CHECK(trLang);
+    trLang->trigger();
+    QApplication::processEvents();
+    clearStatus();
+    menuAction(e, "Katman", "Katmanı sil")->trigger();
+    assertLockedFeedback();
+    assertUnchanged(snapshot, rev, 1, 0, hadUndo, hadRedo);
+    auto *enLang = e.findChild<QAction *>("langEN");
+    CHECK(enLang);
+    enLang->trigger();
+    QApplication::processEvents();
+
+    // 5. Unlocking restores transforms, selection clear, drawing, and delete
+    // with proper undo/redo.
+    e.frames->toggleLock(1);
+    CHECK(!e.d.layers[1].locked);
+
+    // Flip via menu + undo.
+    menuAction(e, "Sprite", "Flip layer horizontally")->trigger();
+    CHECK(e.s.cel().get(6, 2) == blue && e.s.cel().get(1, 2) == 0);
+    CHECK(e.history.go(false));
+    e.refresh();
+    CHECK(e.s.cel().get(1, 2) == blue && e.s.cel().get(6, 2) == 0);
+
+    // Rotate via rail + undo.
+    QTest::mouseClick(toolButton(e, "Rotate 180°"), Qt::LeftButton);
+    CHECK(e.s.cel().get(6, 5) == blue && e.s.cel().get(1, 2) == 0);
+    CHECK(e.history.go(false));
+    e.refresh();
+    CHECK(e.s.cel().get(1, 2) == blue);
+
+    // Clear selection via menu + undo.
+    e.canvas->selection = QRect(1, 2, 1, 1);
+    menuAction(e, "Select", "Clear selection")->trigger();
+    CHECK(e.s.cel().get(1, 2) == 0);
+    CHECK(e.history.go(false));
+    e.refresh();
+    CHECK(e.s.cel().get(1, 2) == blue);
+
+    // Draw via canvas + undo.
+    e.canvas->selection = {};
+    e.canvas->tool = Canvas::Pen;
+    e.canvas->color = red;
+    e.canvas->fit();
+    QApplication::processEvents();
+    QTest::mouseClick(e.canvas, Qt::LeftButton, Qt::NoModifier, pixelPos(5, 5));
+    CHECK(e.s.cel().get(5, 5) == red);
+    CHECK(e.history.go(false));
+    e.refresh();
+    CHECK(e.s.cel().get(5, 5) == 0);
+
+    // Delete via menu + undo.
+    menuAction(e, "Layer", "Delete layer")->trigger();
+    CHECK(e.d.layers.size() == 1 && e.s.layer == 0);
+    CHECK(e.history.go(false));
+    e.refresh();
+    CHECK(e.d.layers.size() == 2 && e.s.layer == 1);
+
+    // Delete via timeline toolbar button (leaves one layer for last-layer checks).
+    QTest::mouseClick(toolButton(e, "Delete layer"), Qt::LeftButton);
+    CHECK(e.d.layers.size() == 1 && e.s.layer == 0);
+
+    // 6. Last-layer rule: deleting the only layer is blocked whether unlocked
+    // or locked (locked reports locked feedback).
+    const Document singleDoc = e.d;
+    const uint64_t singleRev = e.s.revision;
+    e.saved = singleRev;
+    e.updateTitle();
+    const QString singleTitle = e.windowTitle();
+    const bool singleUndo = e.history.can(false);
+    const bool singleRedo = e.history.can(true);
+    menuAction(e, "Layer", "Delete layer")->trigger();
+    compareDocs(singleDoc, e.d);
+    CHECK(e.s.revision == singleRev && e.saved == singleRev &&
+          e.windowTitle() == singleTitle &&
+          e.history.can(false) == singleUndo &&
+          e.history.can(true) == singleRedo);
+
+    e.frames->toggleLock(0);
+    CHECK(e.d.layers[0].locked);
+    const Document lockedSingleDoc = e.d;
+    const uint64_t lockedSingleRev = e.s.revision;
+    e.saved = lockedSingleRev;
+    e.updateTitle();
+    const QString lockedSingleTitle = e.windowTitle();
+    clearStatus();
+    menuAction(e, "Layer", "Delete layer")->trigger();
+    assertLockedFeedback();
+    compareDocs(lockedSingleDoc, e.d);
+    CHECK(e.s.revision == lockedSingleRev && e.saved == lockedSingleRev &&
+          e.windowTitle() == lockedSingleTitle &&
+          e.history.can(false) && !e.history.can(true));
+
+    // Unlocking restores the unlocked state, and undo re-locks it cleanly.
+    e.frames->toggleLock(0);
+    CHECK(!e.d.layers[0].locked);
+    CHECK(e.history.go(false));
+    e.refresh();
+    CHECK(e.d.layers[0].locked);
+  }
+};
 } // namespace spr
 
 int main(int argc, char **argv) {
@@ -670,6 +921,7 @@ int main(int argc, char **argv) {
     canvasTools();
     editor();
     spr::PlaybackTest::run();
+    spr::LockedLayerTest::run();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
