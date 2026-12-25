@@ -10,6 +10,7 @@ struct Project {
 };
 class Editor : public QMainWindow, private Project {
   friend struct PlaybackTest;
+  friend struct LockedLayerTest;
   State &s = history.current;
   Document &d = s.doc;
   std::vector<Project> tabs{1};
@@ -44,6 +45,7 @@ class Editor : public QMainWindow, private Project {
   void togglePlay();
   void turn(int);
   void clearSelection();
+  bool rejectLocked();
   void tag();
   bool confirm();
   bool store(bool as = false);
